@@ -22,37 +22,37 @@
                 "reference": "config",
                 "symlink": true,
                 "versions": {
-                    "axiomasoft/packman": "0.1.1",
-                    "axiomasoft/packman-schema": "0.1.1",
+                    "axiomasoft/packman": "0.1.2",
+                    "axiomasoft/packman-schema": "0.1.2",
                     "axiomasoft/packman-plugins": "0.1.2",
-                    "axiomasoft/packman-panels": "0.1.1",
-                    "axiomasoft/packman-filament": "0.1.1",
-                    "axiomasoft/packman-testkit": "0.1.1",
-                    "axiomasoft/packman-devtools": "0.1.1"
+                    "axiomasoft/packman-panels": "0.1.2",
+                    "axiomasoft/packman-filament": "0.1.2",
+                    "axiomasoft/packman-testkit": "0.1.2",
+                    "axiomasoft/packman-devtools": "0.1.2"
                 }
             }
         }
     ],
     "require": {
-        "php": "^8.4",
-        "axiomasoft/packman": "^0.1",
-        "axiomasoft/packman-filament": "^0.1",
-        "axiomasoft/packman-panels": "^0.1",
-        "axiomasoft/packman-plugins": "^0.1",
-        "axiomasoft/packman-schema": "^0.1",
+        "php": ">=8.4 <8.7",
+        "axiomasoft/packman": "^0.1.2",
+        "axiomasoft/packman-filament": "^0.1.2",
+        "axiomasoft/packman-panels": "^0.1.2",
+        "axiomasoft/packman-plugins": "^0.1.2",
+        "axiomasoft/packman-schema": "^0.1.2",
         "axiomasoft/proxyma-core": "^1.0",
         "axiomasoft/proxyma-filament": "^1.0"
     },
     "require-dev": {
-        "axiomasoft/packman-devtools": "^0.1",
-        "axiomasoft/packman-testkit": "^0.1",
+        "axiomasoft/packman-devtools": "^0.1.2",
+        "axiomasoft/packman-testkit": "^0.1.2",
         "driftingly/rector-laravel": "^2.7",
         "larastan/larastan": "^3.12",
         "laravel/pao": "^1.1",
         "laravel/pint": "^1.32",
         "orchestra/testbench": "^11.3",
         "pestphp/pest": "^5.2",
-        "phpstan/phpstan": "^2.2.16 <2.3.6",
+        "phpstan/phpstan": "^2.3",
         "phpstan/phpstan-strict-rules": "^2.0.12",
         "rector/rector": "^2.6"
     },
@@ -76,7 +76,7 @@
     "scripts": {
         "lint": "vendor/bin/pint",
         "lint:check": "vendor/bin/pint --test",
-        "analyse": "vendor/bin/phpstan analyse --memory-limit=1G --no-progress",
+        "analyse": "DB_CONNECTION=pgsql vendor/bin/phpstan analyse --memory-limit=1G --no-progress",
         "refactor": "vendor/bin/rector process",
         "refactor:check": "vendor/bin/rector process --dry-run",
         "test": "vendor/bin/pest --exclude-group=pg --exclude-group=docker-rig",

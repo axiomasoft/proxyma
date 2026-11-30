@@ -135,6 +135,7 @@ final readonly class WireSealer
             $destination->targetId?->value, $destination->targetRevision, $destination->destinationPolicyKey, $destination->originalHost, $destination->port,
             $destination->targetOrigin?->value(),
             $tls->verifyPeer, $tls->verifyHost, $tls->caBundlePath, $tls->pinnedCertificateSha256?->hex, $tls->caBundleSha256?->hex,
+            $tls->clientCertPath, $tls->clientKeyPath, $tls->clientCertSha256?->hex, $tls->clientKeySha256?->hex,
             $proxyTls,
             $proxy,
             $credential?->reference->reference, $credential?->reference->version,

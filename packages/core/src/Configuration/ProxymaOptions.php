@@ -23,6 +23,7 @@ final readonly class ProxymaOptions implements OptionsFactory
     /** @var list<string> */
     private const array TOP_KEYS = [
         'connection',
+        'schema',
         'table_prefix',
         'default_tenant',
         'settings',
@@ -61,6 +62,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         public TlsOptions $tls = new TlsOptions,
         public ExtensionsOptions $extensions = new ExtensionsOptions,
         public PolicyOptions $policy = new PolicyOptions,
+        public ?string $schema = null,
     ) {}
 
     /** @param array<array-key, mixed> $config */
@@ -76,6 +78,8 @@ final readonly class ProxymaOptions implements OptionsFactory
             $validator->add($path.'.connection', 'must be a non-empty database connection name');
             $connection = 'pgsql';
         }
+
+        $schema = self::readSchema($validator, $path.'.schema', $config['schema'] ?? null);
 
         $tablePrefix = new TablePrefix('pxm_');
 
@@ -132,7 +136,23 @@ final readonly class ProxymaOptions implements OptionsFactory
             tls: TlsOptions::fromArray($rawTls, $path.'.tls'),
             extensions: ExtensionsOptions::fromArray($rawExtensions, $path.'.extensions'),
             policy: PolicyOptions::fromArray($rawPolicy, $path.'.policy'),
+            schema: $schema,
         );
+    }
+
+    private static function readSchema(ConfigurationValidator $validator, string $path, mixed $value): ?string
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (! is_string($value) || preg_match('/^[a-z_][a-z0-9_]{0,62}$/D', $value) !== 1) {
+            $validator->add($path, 'must be null or a valid lowercase PostgreSQL schema identifier');
+
+            return null;
+        }
+
+        return $value;
     }
 
     /** @return array<array-key, mixed> */

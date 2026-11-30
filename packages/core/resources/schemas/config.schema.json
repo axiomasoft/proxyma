@@ -240,6 +240,16 @@
                     },
                     "additionalProperties": false
                 },
+                "schema": {
+                    "type": [
+                        "string",
+                        "integer",
+                        "number",
+                        "boolean",
+                        "null"
+                    ],
+                    "default": null
+                },
                 "settings": {
                     "type": "object",
                     "properties": {
@@ -271,7 +281,19 @@
                                 "object"
                             ]
                         },
+                        "origin_client_certs": {
+                            "type": [
+                                "array",
+                                "object"
+                            ]
+                        },
                         "proxy_bundles": {
+                            "type": [
+                                "array",
+                                "object"
+                            ]
+                        },
+                        "proxy_client_certs": {
                             "type": [
                                 "array",
                                 "object"

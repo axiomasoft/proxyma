@@ -33,4 +33,10 @@ final class ProxymaCorePluginConformanceTest extends PackageTestCase
             ProxymaServiceProvider::class,
         ];
     }
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+        $app['config']->set('database.default', 'pgsql');
+    }
 }

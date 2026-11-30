@@ -14,4 +14,10 @@ abstract class TestCase extends OrchestraTestCase
     {
         return [ProxymaServiceProvider::class, ProxymaFilamentServiceProvider::class];
     }
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+        $app['config']->set('database.default', 'pgsql');
+    }
 }

@@ -196,13 +196,31 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
 
     private function verifyTrust(TlsTrustConfiguration $trust): void
     {
-        if ($trust->pinnedCertificateSha256 !== null) {
-            throw new LogicException('Certificate pins require a handshake verifier; unsupported pins fail closed.');
-        }
         if ($trust->caBundlePath !== null && ($trust->caBundleSha256 === null || ! is_readable($trust->caBundlePath)
             || ! hash_equals($trust->caBundleSha256->hex, (string) @hash_file('sha256', $trust->caBundlePath)))) {
             throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
         }
+
+        if ($trust->clientCertPath !== null && ($trust->clientCertSha256 === null || ! is_readable($trust->clientCertPath)
+            || ! hash_equals($trust->clientCertSha256->hex, (string) @hash_file('sha256', $trust->clientCertPath)))) {
+            throw new LogicException('Sealed client mTLS certificate changed or is unavailable.');
+        }
+
+        if ($trust->clientKeyPath !== null && ($trust->clientKeySha256 === null || ! is_readable($trust->clientKeyPath)
+            || ! hash_equals($trust->clientKeySha256->hex, (string) @hash_file('sha256', $trust->clientKeyPath)))) {
+            throw new LogicException('Sealed client mTLS private key changed or is unavailable.');
+        }
+    }
+
+    private static function pinnedPublicKeyOption(string $sha256Hex): string
+    {
+        $binary = hex2bin($sha256Hex);
+
+        if ($binary === false || strlen($binary) !== 32) {
+            throw new LogicException('Pinned SPKI digest must be a valid 32-byte SHA-256 hash.');
+        }
+
+        return 'sha256//'.base64_encode($binary);
     }
 
     private static function host(string $host): string
@@ -246,6 +264,13 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($wire->tls->caBundlePath !== null) {
             $options[CURLOPT_CAINFO] = $wire->tls->caBundlePath;
         }
+        if ($wire->tls->pinnedCertificateSha256 !== null) {
+            $options[CURLOPT_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->tls->pinnedCertificateSha256->hex);
+        }
+        if ($wire->tls->clientCertPath !== null && $wire->tls->clientKeyPath !== null) {
+            $options[CURLOPT_SSLCERT] = $wire->tls->clientCertPath;
+            $options[CURLOPT_SSLKEY] = $wire->tls->clientKeyPath;
+        }
         if ($wire->route->kind === RouteKind::Proxy) {
             $proxy = $wire->proxy ?? throw new LogicException('Proxy dispatch requires a sealed locally resolved endpoint.');
             $endpoint = $proxy->endpoint;
@@ -262,8 +287,17 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             $options[CURLOPT_HTTPPROXYTUNNEL] = $origin->url->origin->scheme === 'https';
             $options[CURLOPT_PROXY_SSL_VERIFYPEER] = true;
             $options[CURLOPT_PROXY_SSL_VERIFYHOST] = 2;
-            if ($wire->proxyTls?->caBundlePath !== null) {
-                $options[CURLOPT_PROXY_CAINFO] = $wire->proxyTls->caBundlePath;
+            if ($wire->proxyTls !== null) {
+                if ($wire->proxyTls->caBundlePath !== null) {
+                    $options[CURLOPT_PROXY_CAINFO] = $wire->proxyTls->caBundlePath;
+                }
+                if ($wire->proxyTls->pinnedCertificateSha256 !== null) {
+                    $options[CURLOPT_PROXY_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->proxyTls->pinnedCertificateSha256->hex);
+                }
+                if ($wire->proxyTls->clientCertPath !== null && $wire->proxyTls->clientKeyPath !== null) {
+                    $options[CURLOPT_PROXY_SSLCERT] = $wire->proxyTls->clientCertPath;
+                    $options[CURLOPT_PROXY_SSLKEY] = $wire->proxyTls->clientKeyPath;
+                }
             }
             if ($wire->credential !== null) {
                 $options[CURLOPT_PROXYAUTH] = CURLAUTH_BASIC;
