@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Proxyma\Database;
 
 use Illuminate\Container\Container;
+use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseManager;
 use Override;
 use Packman\Attributes\Spi;
 use Packman\Attributes\SpiKind;
@@ -23,6 +25,12 @@ abstract class ProxymaMigration extends PackmanMigration
     {
         $container = Container::getInstance();
 
+        if ($container->bound(HostMigrationTransaction::class)) {
+            $container->make(HostMigrationTransaction::class)->connection($container->make(DatabaseManager::class));
+
+            return null;
+        }
+
         if ($container->bound(TableNames::class)) {
             $schemaConnection = parent::getConnection();
 
@@ -36,5 +44,16 @@ abstract class ProxymaMigration extends PackmanMigration
         }
 
         return 'pgsql';
+    }
+
+    #[Override]
+    protected function db(): Connection
+    {
+        $container = Container::getInstance();
+        if ($container->bound(HostMigrationTransaction::class)) {
+            return $container->make(HostMigrationTransaction::class)->connection($container->make(DatabaseManager::class));
+        }
+
+        return parent::db();
     }
 }
