@@ -9041,6 +9041,15 @@
                             "optional": true,
                             "default": "new \\Proxyma\\Configuration\\PolicyOptions()",
                             "flags": 1
+                        },
+                        {
+                            "name": "schema",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
                         }
                     ],
                     "return": null,
@@ -9413,6 +9422,24 @@
                         },
                         {
                             "name": "proxyBundles",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "[]",
+                            "flags": 1
+                        },
+                        {
+                            "name": "originClientCerts",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "[]",
+                            "flags": 1
+                        },
+                        {
+                            "name": "proxyClientCerts",
                             "type": "array",
                             "by_reference": false,
                             "variadic": false,
@@ -21875,6 +21902,51 @@
                             "optional": true,
                             "default": "null",
                             "flags": 1
+                        },
+                        {
+                            "name": "clientCertPath",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
+                        },
+                        {
+                            "name": "clientKeyPath",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
+                        },
+                        {
+                            "name": "clientCertSha256",
+                            "type": "?Proxyma\\Domain\\Execution\\ContentHash",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
+                        },
+                        {
+                            "name": "clientKeySha256",
+                            "type": "?Proxyma\\Domain\\Execution\\ContentHash",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
+                        },
+                        {
+                            "name": "pinnedPublicKeySha256",
+                            "type": "?Proxyma\\Domain\\Execution\\ContentHash",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 1
                         }
                     ],
                     "return": null,
@@ -33275,6 +33347,24 @@
                         },
                         {
                             "name": "proxyBundles",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "[]",
+                            "flags": 0
+                        },
+                        {
+                            "name": "originClientCerts",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "[]",
+                            "flags": 0
+                        },
+                        {
+                            "name": "proxyClientCerts",
                             "type": "array",
                             "by_reference": false,
                             "variadic": false,

@@ -89,6 +89,8 @@ final class ProxymaExecutionRegistrar implements PackageRegistrar
                 $app->make(ConnectionScope::class),
                 $options->tls->originBundles,
                 $options->tls->proxyBundles,
+                $options->tls->originClientCerts,
+                $options->tls->proxyClientCerts,
             );
         });
         $app->bindIf(PhysicalTransport::class, PhysicalHttpTransport::class);

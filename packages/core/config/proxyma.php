@@ -15,6 +15,8 @@ return [
     |
     */
     'connection' => env('PROXYMA_DB_CONNECTION', env('DB_CONNECTION', 'pgsql')),
+    // The host connection sets search_path for this optional PostgreSQL schema.
+    'schema' => env('PROXYMA_DB_SCHEMA'),
     'table_prefix' => 'pxm_',
 
     /*
@@ -87,10 +89,12 @@ return [
 
     'maintenance' => ['batch_size' => 32, 'retention_seconds' => 2592000],
 
-    // Только пути к CA; secret material хранится через Laravel encrypter, не в config.
+    // CA bundle and client mTLS certificate/key paths; private key material is never stored inline in config.
     'tls' => [
         'origin_bundles' => [],
         'proxy_bundles' => [],
+        'origin_client_certs' => [],
+        'proxy_client_certs' => [],
     ],
 
     /*
