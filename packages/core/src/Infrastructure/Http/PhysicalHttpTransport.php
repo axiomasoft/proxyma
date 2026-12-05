@@ -15,6 +15,7 @@ use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;
+use Proxyma\Domain\Execution\DecodedTextBody;
 use Proxyma\Domain\Execution\HttpResponseHead;
 use Proxyma\Domain\Execution\RawResponseBody;
 use Proxyma\Domain\Execution\ResponseDescriptor;
@@ -22,7 +23,9 @@ use Proxyma\Domain\Execution\SealedWire;
 use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\TransportMetrics;
+use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Tls\GostMtlsProfileRegistry;
 use Throwable;
 
 #[Api(since: '1.0')]
@@ -31,10 +34,19 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
     // ext-curl не экспортирует CURLE_LOGIN_DENIED во всех поддержанных сборках; ABI код стабилен.
     private const int CurlLoginDenied = 67;
 
-    /** @param (Closure(): bool)|null $cancelled */
-    public function __construct(private ConnectionScope $scope, private WireSealer $sealer,
-        private int $maxResponseBytes = 67_108_864, private ?Closure $cancelled = null)
-    {
+    /**
+     * @param  (Closure(): bool)|null  $cancelled
+     * @param  list<string>  $draftOnlyProfiles
+     */
+    public function __construct(
+        private ConnectionScope $scope,
+        private WireSealer $sealer,
+        private int $maxResponseBytes = 67_108_864,
+        private ?Closure $cancelled = null,
+        private DraftOnlyPayloadGuard $draftOnlyGuard = new DraftOnlyPayloadGuard,
+        private array $draftOnlyProfiles = [],
+        private ?GostMtlsProfileRegistry $gostProfiles = null,
+    ) {
         if ($maxResponseBytes < 1 || $maxResponseBytes > 256 * 1024 * 1024) {
             throw new LogicException('Physical response limit must be between 1 byte and 256 MiB.');
         }
@@ -52,7 +64,57 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($wire->proxyTls !== null) {
             $this->verifyTrust($wire->proxyTls);
         }
-        $options = $this->options($wire);
+
+        $sanitizedBody = null;
+        if ($this->isDraftOnly($wire)) {
+            $contentType = null;
+            foreach ($wire->request->headers->reveal() as $name => $value) {
+                if (strtolower($name) === 'content-type') {
+                    $contentType = $value;
+                    break;
+                }
+            }
+            $decision = $this->draftOnlyGuard->guard(
+                method: $wire->request->method,
+                uri: $wire->request->url->reveal(),
+                body: $wire->request->body?->bytes(),
+                draftOnly: true,
+                contentType: $contentType,
+            );
+            if (! $decision['allowed']) {
+                $this->scope->assertOutsideTransaction();
+                $request->consume();
+                $errorCode = $decision['error_code'] ?? DraftOnlyPayloadGuard::ERROR_CODE_SIGNING_FORBIDDEN;
+                $payload = json_encode([
+                    'error' => $errorCode,
+                    'error_code' => $errorCode,
+                    'status' => DraftOnlyPayloadGuard::HTTP_STATUS_FORBIDDEN,
+                    'matched_pattern' => $decision['matched_pattern'],
+                ], JSON_THROW_ON_ERROR);
+                $responseBody = $wire->request->responseProfile->kind === 'text'
+                    ? new DecodedTextBody($payload)
+                    : new RawResponseBody($payload);
+
+                return AttemptResult::delivered(
+                    new ResponseDescriptor(
+                        statusCode: DraftOnlyPayloadGuard::HTTP_STATUS_FORBIDDEN,
+                        headers: [
+                            'content-type' => ['application/json'],
+                            'x-proxyma-error-code' => [$errorCode],
+                        ],
+                        body: $responseBody,
+                        wireBytes: 0,
+                        decodedBytes: strlen($payload),
+                    ),
+                    new TransportMetrics,
+                );
+            }
+            if (is_string($decision['body'])) {
+                $sanitizedBody = $decision['body'];
+            }
+        }
+
+        $options = $this->options($wire, $sanitizedBody);
         $curl = curl_init();
         $multi = curl_multi_init();
         $reader = null;
@@ -228,16 +290,87 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         return str_contains($host, ':') ? '['.$host.']' : $host;
     }
 
+    private function isDraftOnly(SealedWire $wire): bool
+    {
+        if ($wire->request->draftOnly) {
+            return true;
+        }
+
+        $tenantId = $wire->route->tenantKey->value;
+        if ($this->draftOnlyGuard->isDraftOnlyProfile(
+            profileKey: $wire->request->profileKey,
+            routeKey: $wire->route->routeKey,
+            egressKey: $wire->route->egress->key,
+            host: $wire->destination->originalHost,
+            tenantId: $tenantId,
+            explicitDraftOnly: $wire->request->draftOnly,
+        )) {
+            return true;
+        }
+
+        /** @var list<string> $candidates */
+        $candidates = array_values(array_filter([
+            $wire->request->profileKey,
+            $wire->route->routeKey,
+            $wire->route->egress->key,
+            $wire->destination->originalHost,
+            $wire->request->trafficClass,
+            $wire->destination->destinationPolicyKey,
+        ], static fn (?string $v): bool => $v !== null && trim($v) !== ''));
+
+        if ($this->draftOnlyGuard->draftOnlyProfiles() !== []) {
+            foreach ([$wire->request->trafficClass, $wire->destination->destinationPolicyKey] as $extra) {
+                if ($extra !== null && $this->draftOnlyGuard->isDraftOnlyProfile(profileKey: $extra, tenantId: $tenantId)) {
+                    return true;
+                }
+            }
+        }
+
+        if ($this->draftOnlyProfiles !== []) {
+            $normalizedProfiles = array_map(static fn (string $profile): string => strtolower(trim($profile)), $this->draftOnlyProfiles);
+            foreach ($candidates as $candidate) {
+                $needle = strtolower(trim($candidate));
+                foreach ($normalizedProfiles as $pattern) {
+                    if ($needle === $pattern) {
+                        return true;
+                    }
+                    if (str_ends_with($pattern, '*') && str_starts_with($needle, substr($pattern, 0, -1))) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        if ($this->gostProfiles !== null) {
+            foreach ($candidates as $candidate) {
+                if ($this->gostProfiles->isDraftOnly($tenantId, $candidate)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** @return array<int, mixed> */
-    private function options(SealedWire $wire): array
+    private function options(SealedWire $wire, ?string $bodyOverride = null): array
     {
         $origin = $wire->destination;
         $host = self::host($origin->originalHost);
         $ip = self::host($origin->address);
         $port = $origin->port;
+        $originalBody = $wire->request->body?->bytes();
+        $bodyBytes = $bodyOverride ?? $originalBody;
+        $bodyModified = $bodyBytes !== $originalBody;
         $headers = ['Host: '.$host.(in_array([$origin->url->origin->scheme, $port], [['http', 80], ['https', 443]], true) ? '' : ':'.$port), 'Expect:', 'Accept:', 'Content-Type:'];
         foreach ($wire->request->headers->reveal() as $name => $value) {
+            if ($bodyModified && strtolower($name) === 'content-length') {
+                continue;
+            }
             $headers[] = $name.($value === '' ? ';' : ': '.$value);
+        }
+        if ($bodyModified && $bodyBytes !== null) {
+            $headers[] = 'Content-Length: '.strlen($bodyBytes);
         }
         $options = [
             CURLOPT_URL => $wire->request->url->reveal(), CURLOPT_CUSTOMREQUEST => $wire->request->method,
@@ -258,8 +391,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($wire->request->method === 'HEAD') {
             $options[CURLOPT_NOBODY] = true;
         }
-        if ($wire->request->body !== null) {
-            $options[CURLOPT_POSTFIELDS] = $wire->request->body->bytes();
+        if ($bodyBytes !== null) {
+            $options[CURLOPT_POSTFIELDS] = $bodyBytes;
         }
         if ($wire->tls->caBundlePath !== null) {
             $options[CURLOPT_CAINFO] = $wire->tls->caBundlePath;

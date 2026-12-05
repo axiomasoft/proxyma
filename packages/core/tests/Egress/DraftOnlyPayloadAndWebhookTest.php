@@ -2,10 +2,44 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Connection;
+use Proxyma\Application\Execution\DestinationPolicy;
+use Proxyma\Application\Execution\WireSealer;
+use Proxyma\Configuration\ProxymaOptions;
+use Proxyma\Contracts\Admission\ClaimActivationAuthority;
+use Proxyma\Domain\Catalog\CanonicalOrigin;
+use Proxyma\Domain\Catalog\EgressIdentity;
+use Proxyma\Domain\Catalog\Route;
+use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\RouteProfile;
+use Proxyma\Domain\Catalog\Target;
+use Proxyma\Domain\Execution\AuthorizedWireRequest;
+use Proxyma\Domain\Execution\AuthorizedWireSnapshot;
+use Proxyma\Domain\Execution\ClaimCandidate;
+use Proxyma\Domain\Execution\CommitLatch;
+use Proxyma\Domain\Execution\DemandPurpose;
+use Proxyma\Domain\Execution\Duration;
+use Proxyma\Domain\Execution\ExecutionContext;
+use Proxyma\Domain\Execution\IdempotencyClass;
+use Proxyma\Domain\Execution\OperationCorrelation;
+use Proxyma\Domain\Execution\OwnerRef;
+use Proxyma\Domain\Execution\PreparedHeaders;
+use Proxyma\Domain\Execution\RequestTimeoutPolicy;
+use Proxyma\Domain\Execution\ResolvedUrl;
+use Proxyma\Domain\Execution\SafeUrl;
+use Proxyma\Domain\Execution\SealedWire;
+use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Execution\WireBody;
+use Proxyma\Domain\Execution\WireRequest;
+use Proxyma\Domain\Health\HealthEpochMap;
+use Proxyma\Domain\Policy\SubjectChain;
+use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
+use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Http\DnsResolver;
+use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Tls\GostMtlsProfileRegistry;
 use Proxyma\Webhooks\PxmWebhookVerifier;
 
@@ -527,4 +561,247 @@ it('isolates GOST TLS 1.2 / 1.3 mTLS client certificates strictly per tenant and
         GostMtlsProfileRegistry::TLS_1_2,
         ['RC4-SHA'],
     ))->toThrow(InvalidArgumentException::class);
+});
+
+it('enforces DraftOnlyPayloadGuard inside PhysicalHttpTransport::sendOnce() for banking profiles before socket egress', function (): void {
+    // 1. ProxymaOptions parses egress.draft_only_profiles cleanly.
+    $rawConfig = require dirname(__DIR__, 2).'/config/proxyma.php';
+    $rawConfig['wire']['digest_key'] = str_repeat('k', 32);
+    $rawConfig['egress']['draft_only_profiles'] = ['banking.sber', 'banking.*'];
+    $options = ProxymaOptions::fromArray($rawConfig, 'proxyma');
+    expect($options->egress->draftOnlyProfiles)->toBe(['banking.sber', 'banking.*']);
+
+    $connection = new class(new PDO('sqlite::memory:')) extends Connection {};
+    $scope = new ConnectionScope($connection, new \Illuminate\Database\DatabaseTransactionsManager);
+    $sealer = new WireSealer($scope, str_repeat('s', 32));
+
+    $buildCapability = static function (
+        int $port,
+        string $method,
+        string $path,
+        ?string $body,
+        ?string $profileKey = 'banking.sber',
+        string $routeKey = 'generic-route',
+        bool $draftOnly = false,
+    ) use ($scope, $sealer): AuthorizedWireRequest {
+        $tenant = new TenantKey('tenant-100');
+        $opId = Uuid::random();
+        $attemptId = Uuid::random();
+        $targetId = Uuid::random();
+        $permitId = Uuid::random();
+        $url = new SafeUrl("http://127.0.0.1:{$port}{$path}");
+
+        $dns = new DnsResolver($scope, static fn (): array => ['127.0.0.1']);
+        $policy = new DestinationPolicy(
+            dns: $dns,
+            privateTargets: [$targetId->value => ['127.0.0.1' => ['127.0.0.1']]],
+            allowedPorts: [80, 443, $port],
+        );
+        $target = new Target(
+            id: $targetId,
+            tenantKey: $tenant,
+            targetKey: 'bank-openapi',
+            origin: CanonicalOrigin::of('http', '127.0.0.1', $port),
+            destinationPolicyKey: 'default',
+        );
+        $context = new ExecutionContext(
+            operation: new OperationCorrelation(
+                operationId: $opId,
+                owner: new OwnerRef($tenant, 'worker', 'egress-test', str_repeat('t', 32), 1),
+                deadlineAt: new DateTimeImmutable('+1 minute'),
+            ),
+            subjects: new SubjectChain(new SubjectRef($tenant, 'gateway', 'bank')),
+            remainingSlice: Duration::milliseconds(5000),
+            monotonicDeadlineNs: hrtime(true) + 5_000_000_000,
+        );
+        $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
+        $route = new Route(
+            id: Uuid::random(),
+            tenantKey: $tenant,
+            routeKey: $routeKey,
+            kind: RouteKind::Direct,
+            endpointId: null,
+            enabled: true,
+            egress: new EgressIdentity('egress:bank'),
+        );
+        $request = new WireRequest(
+            operationId: $opId,
+            physicalAttemptId: $attemptId,
+            targetId: $targetId,
+            policyRevision: 1,
+            method: $method,
+            url: $url,
+            timeouts: new RequestTimeoutPolicy(1000, 2000, 3000, 200),
+            deadlineAt: new DateTimeImmutable('+1 minute'),
+            headers: new PreparedHeaders(['Content-Type' => 'application/json']),
+            body: $body === null ? null : WireBody::fromString($body),
+            idempotency: IdempotencyClass::IdempotentWrite,
+            purpose: DemandPurpose::Ordinary,
+            draftOnly: $draftOnly,
+            profileKey: $profileKey,
+        );
+        $sealed = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration);
+
+        $latch = new CommitLatch('sqlite', 'outer-egress', hrtime(true));
+        $authority = new readonly class($scope, $sealed) implements ClaimActivationAuthority
+        {
+            public function __construct(private ConnectionScope $scope, private SealedWire $sealed) {}
+
+            public function assertActivation(ClaimCandidate $candidate, AuthorizedWireSnapshot $snapshot): void {}
+
+            public function assertOutsideTransaction(): void
+            {
+                $this->scope->assertOutsideTransaction();
+            }
+
+            public function nowMonotonicNs(): int
+            {
+                return hrtime(true);
+            }
+
+            public function lateRefusal(ClaimCandidate $candidate): void {}
+
+            public function preparedWire(ClaimCandidate $candidate): ?SealedWire
+            {
+                return $this->sealed;
+            }
+        };
+        $candidate = $latch->issueCandidate(
+            permitId: $permitId,
+            operationId: $opId,
+            physicalAttemptId: $attemptId,
+            wireFingerprint: $sealed->request->fingerprint(),
+            authorizedAt: new DateTimeImmutable('-1 second'),
+            expiresAt: new DateTimeImmutable('+1 minute'),
+            currentTransactionLevel: 1,
+            activationAuthority: $authority,
+        );
+        $latch->markOutermostCommitted(0);
+        $snapshot = new AuthorizedWireSnapshot(
+            permitId: $permitId,
+            routeId: $route->id,
+            routeKind: $route->kind,
+            endpointId: $route->endpointId,
+            credentialVersion: 1,
+            verifiedDestination: $destination,
+            egress: $route->egress,
+            origin: $url->origin,
+            interpretationPolicyKey: 'default',
+            healthEpochs: new HealthEpochMap([]),
+            owner: new OwnerRef($tenant, 'worker', 'egress-test', str_repeat('t', 32)),
+            fullFingerprint: $sealed->request->fingerprint(),
+            latestStartMonotonicNs: hrtime(true) + 5_000_000_000,
+        );
+
+        return AuthorizedWireRequest::activate($candidate, $latch, 0, $sealed->request, $snapshot);
+    };
+
+    $guard = new DraftOnlyPayloadGuard(draftOnlyProfiles: ['banking.*']);
+    $transport = new PhysicalHttpTransport(
+        scope: $scope,
+        sealer: $sealer,
+        draftOnlyGuard: $guard,
+        draftOnlyProfiles: ['banking.*'],
+    );
+
+    // 2. Blocked signing URI on a banking profileKey MUST return HTTP 403 PXM_SIGNING_FORBIDDEN
+    // before touching any socket (even on an unreachable port).
+    $signResult = $transport->sendOnce($buildCapability(
+        port: 1,
+        method: 'POST',
+        path: '/v1/payments/123/sign',
+        body: '{"paymentId":"123"}',
+        profileKey: 'banking.sber',
+    ));
+    expect($signResult->failure)->toBeNull()
+        ->and($signResult->response?->statusCode)->toBe(403)
+        ->and($signResult->response?->header('x-proxyma-error-code'))->toBe(DraftOnlyPayloadGuard::ERROR_CODE_SIGNING_FORBIDDEN)
+        ->and($signResult->response?->body->bytes())->toContain(DraftOnlyPayloadGuard::ERROR_CODE_SIGNING_FORBIDDEN);
+
+    // 3. Unverifiable / malformed JSON on a banking profile MUST fail closed with 403 PXM_INVALID_JSON_PAYLOAD.
+    $badJsonResult = $transport->sendOnce($buildCapability(
+        port: 1,
+        method: 'POST',
+        path: '/v1/payment-drafts',
+        body: '{"paymentId":"123","cmsSignature":"BAD",',
+        profileKey: 'banking.tbank',
+    ));
+    expect($badJsonResult->failure)->toBeNull()
+        ->and($badJsonResult->response?->statusCode)->toBe(403)
+        ->and($badJsonResult->response?->header('x-proxyma-error-code'))->toBe(DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON);
+
+    // 4. Dirty draft JSON payload MUST have signature/OTP fields stripped BEFORE bytes leave the socket.
+    $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
+    expect($server)->not->toBeFalse();
+    $address = (string) stream_socket_get_name($server, false);
+    $port = (int) substr($address, (int) strrpos($address, ':') + 1);
+    $sockets = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+    expect($sockets)->toBeArray();
+
+    $pid = pcntl_fork();
+    expect($pid)->not->toBe(-1);
+
+    if ($pid === 0) {
+        fclose($sockets[0]);
+        $conn = @stream_socket_accept($server, 5);
+        $captured = '';
+        if (is_resource($conn)) {
+            $raw = '';
+            while (! str_contains($raw, "\r\n\r\n")) {
+                $chunk = fread($conn, 4096);
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+                $raw .= $chunk;
+            }
+            [$headerBlock, $bodyPart] = explode("\r\n\r\n", $raw, 2) + ['', ''];
+            $contentLength = 0;
+            if (preg_match('/^content-length:\s*(\d+)/im', $headerBlock, $m) === 1) {
+                $contentLength = (int) $m[1];
+            }
+            while (strlen($bodyPart) < $contentLength) {
+                $chunk = fread($conn, $contentLength - strlen($bodyPart));
+                if ($chunk === false || $chunk === '') {
+                    break;
+                }
+                $bodyPart .= $chunk;
+            }
+            $captured = json_encode([
+                'request_line' => strtok($headerBlock, "\r\n"),
+                'content_length' => $contentLength,
+                'body' => $bodyPart,
+            ], JSON_THROW_ON_ERROR);
+            fwrite($conn, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}");
+            fclose($conn);
+        }
+        fwrite($sockets[1], $captured);
+        fclose($sockets[1]);
+        fclose($server);
+        exit(0);
+    }
+
+    fclose($sockets[1]);
+    try {
+        $dirtyDraft = '{"paymentId":"draft-77","meta":{},"seq":9007199254740993,"digestSignatures":["sig1"],"nested":{"cmsSignature":"cms","otpCode":"999999"}}';
+        $draftResult = $transport->sendOnce($buildCapability(
+            port: $port,
+            method: 'POST',
+            path: '/v1/payment-drafts',
+            body: $dirtyDraft,
+            profileKey: 'banking.sber',
+        ));
+        expect($draftResult->failure)->toBeNull()
+            ->and($draftResult->response?->statusCode)->toBe(200);
+
+        $wireJson = stream_get_contents($sockets[0]);
+        fclose($sockets[0]);
+        pcntl_waitpid($pid, $status);
+
+        $wire = json_decode((string) $wireJson, true, flags: JSON_THROW_ON_ERROR);
+        expect($wire['request_line'])->toBe('POST /v1/payment-drafts HTTP/1.1')
+            ->and($wire['body'])->toBe('{"paymentId":"draft-77","meta":{},"seq":9007199254740993,"nested":{}}')
+            ->and($wire['content_length'])->toBe(strlen('{"paymentId":"draft-77","meta":{},"seq":9007199254740993,"nested":{}}'));
+    } finally {
+        @fclose($server);
+    }
 });
