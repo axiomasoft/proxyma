@@ -2,48 +2,11 @@
 
 declare(strict_types=1);
 
-use Illuminate\Database\DatabaseTransactionsManager;
-use Illuminate\Database\SQLiteConnection;
-use Proxyma\Application\Execution\DestinationPolicy;
-use Proxyma\Application\Execution\WireSealer;
-use Proxyma\Configuration\ProxymaOptions;
-use Proxyma\Contracts\Admission\ClaimActivationAuthority;
-use Proxyma\Domain\Catalog\CanonicalOrigin;
-use Proxyma\Domain\Catalog\EgressIdentity;
-use Proxyma\Domain\Catalog\Route;
-use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\RouteProfile;
-use Proxyma\Domain\Catalog\Target;
-use Proxyma\Domain\Execution\AuthorizedWireRequest;
-use Proxyma\Domain\Execution\AuthorizedWireSnapshot;
-use Proxyma\Domain\Execution\ClaimCandidate;
-use Proxyma\Domain\Execution\CommitLatch;
-use Proxyma\Domain\Execution\DemandPurpose;
-use Proxyma\Domain\Execution\Duration;
-use Proxyma\Domain\Execution\ExecutionContext;
-use Proxyma\Domain\Execution\IdempotencyClass;
-use Proxyma\Domain\Execution\OperationCorrelation;
-use Proxyma\Domain\Execution\OwnerRef;
-use Proxyma\Domain\Execution\PreparedHeaders;
-use Proxyma\Domain\Execution\RequestTimeoutPolicy;
-use Proxyma\Domain\Execution\ResolvedUrl;
-use Proxyma\Domain\Execution\SafeUrl;
-use Proxyma\Domain\Execution\SealedWire;
-use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\Uuid;
-use Proxyma\Domain\Execution\WireBody;
-use Proxyma\Domain\Execution\WireRequest;
-use Proxyma\Domain\Health\HealthEpochMap;
-use Proxyma\Domain\Policy\SubjectChain;
-use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
-use Proxyma\Infrastructure\Database\ConnectionScope;
-use Proxyma\Infrastructure\Http\DnsResolver;
-use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Tls\GostMtlsProfileRegistry;
-use Proxyma\Webhooks\FileWebhookReplayStore;
-use Proxyma\Webhooks\Gost34102012Verifier;
 use Proxyma\Webhooks\PxmWebhookVerifier;
 
 /**
@@ -85,136 +48,6 @@ function cleanupTempDirRecursive(string $dir): void
     @rmdir($dir);
 }
 
-/**
- * Build an authorized single-use capability for `PhysicalHttpTransport::sendOnce()` without Postgres.
- *
- * @param  array<string, string>  $headers
- */
-function buildAuthorizedHttpCapability(
-    ConnectionScope $scope,
-    WireSealer $sealer,
-    int $port,
-    string $method,
-    string $path,
-    ?string $body,
-    string $tenantId = 'tenant-100',
-    string $routeKey = 'bank-openapi-draft',
-    string $egressKey = 'egress:bank-gost',
-    string $destinationPolicyKey = 'bank_draft',
-    bool $draftOnly = false,
-    array $headers = ['Content-Type' => 'application/json'],
-): AuthorizedWireRequest {
-    $tenant = new TenantKey($tenantId);
-    $opId = Uuid::random();
-    $attemptId = Uuid::random();
-    $targetId = Uuid::random();
-    $permitId = Uuid::random();
-    $url = new SafeUrl("http://127.0.0.1:{$port}{$path}");
-
-    $dns = new DnsResolver($scope, static fn (): array => ['127.0.0.1']);
-    $policy = new DestinationPolicy(
-        dns: $dns,
-        privateTargets: [$targetId->value => ['127.0.0.1' => ['127.0.0.1']]],
-        allowedPorts: [80, 443, $port],
-    );
-    $target = new Target(
-        id: $targetId,
-        tenantKey: $tenant,
-        targetKey: 'bank-openapi',
-        origin: CanonicalOrigin::of('http', '127.0.0.1', $port),
-        destinationPolicyKey: $destinationPolicyKey,
-    );
-    $context = new ExecutionContext(
-        operation: new OperationCorrelation(
-            operationId: $opId,
-            owner: new OwnerRef($tenant, 'worker', 'egress-test', str_repeat('t', 32), 1),
-            deadlineAt: new DateTimeImmutable('+1 minute'),
-        ),
-        subjects: new SubjectChain(new SubjectRef($tenant, 'gateway', 'bank')),
-        remainingSlice: Duration::milliseconds(5000),
-        monotonicDeadlineNs: hrtime(true) + 5_000_000_000,
-    );
-    $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
-    $route = new Route(
-        id: Uuid::random(),
-        tenantKey: $tenant,
-        routeKey: $routeKey,
-        kind: RouteKind::Direct,
-        endpointId: null,
-        enabled: true,
-        egress: new EgressIdentity($egressKey),
-    );
-    $request = new WireRequest(
-        operationId: $opId,
-        physicalAttemptId: $attemptId,
-        targetId: $targetId,
-        policyRevision: 1,
-        method: $method,
-        url: $url,
-        timeouts: new RequestTimeoutPolicy(1000, 2000, 3000, 200),
-        deadlineAt: new DateTimeImmutable('+1 minute'),
-        headers: new PreparedHeaders($headers),
-        body: $body === null ? null : WireBody::fromString($body),
-        idempotency: IdempotencyClass::IdempotentWrite,
-        purpose: DemandPurpose::Ordinary,
-        draftOnly: $draftOnly,
-    );
-    $sealed = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration);
-
-    $latch = new CommitLatch('sqlite', 'outer-egress', hrtime(true));
-    $authority = new readonly class($scope, $sealed) implements ClaimActivationAuthority
-    {
-        public function __construct(private ConnectionScope $scope, private SealedWire $sealed) {}
-
-        public function assertActivation(ClaimCandidate $candidate, AuthorizedWireSnapshot $snapshot): void {}
-
-        public function assertOutsideTransaction(): void
-        {
-            $this->scope->assertOutsideTransaction();
-        }
-
-        public function nowMonotonicNs(): int
-        {
-            return hrtime(true);
-        }
-
-        public function lateRefusal(ClaimCandidate $candidate): void {}
-
-        public function preparedWire(ClaimCandidate $candidate): ?SealedWire
-        {
-            return $this->sealed;
-        }
-    };
-    $candidate = $latch->issueCandidate(
-        permitId: $permitId,
-        operationId: $opId,
-        physicalAttemptId: $attemptId,
-        wireFingerprint: $sealed->request->fingerprint(),
-        authorizedAt: new DateTimeImmutable('-1 second'),
-        expiresAt: new DateTimeImmutable('+1 minute'),
-        currentTransactionLevel: 1,
-        activationAuthority: $authority,
-    );
-    $latch->markOutermostCommitted(0);
-    $snapshot = new AuthorizedWireSnapshot(
-        permitId: $permitId,
-        routeId: $route->id,
-        routeKind: $route->kind,
-        endpointId: $route->endpointId,
-        credentialVersion: 1,
-        verifiedDestination: $destination,
-        egress: $route->egress,
-        origin: $url->origin,
-        interpretationPolicyKey: 'default',
-        healthEpochs: new HealthEpochMap([]),
-        owner: new OwnerRef($tenant, 'worker', 'egress-test', str_repeat('t', 32)),
-        fullFingerprint: $sealed->request->fingerprint(),
-        latestStartMonotonicNs: hrtime(true) + 5_000_000_000,
-    );
-
-    return AuthorizedWireRequest::activate($candidate, $latch, 0, $sealed->request, $snapshot);
-}
-
 it('blocks outbound signing and direct payment execution endpoints with 403 PXM_SIGNING_FORBIDDEN', function (): void {
     $guard = new DraftOnlyPayloadGuard;
 
@@ -246,7 +79,7 @@ it('blocks outbound signing and direct payment execution endpoints with 403 PXM_
     }
 });
 
-it('preserves clean JSON byte-for-byte and strips signature fields without corrupting empty objects or large integers', function (): void {
+it('preserves clean JSON byte-for-byte, strips signature fields safely, and fails closed on invalid or over-depth JSON', function (): void {
     $guard = new DraftOnlyPayloadGuard;
 
     // 1. Clean draft payload with empty object `{}`, decimal precision, and 64-bit+ integers MUST be returned byte-for-byte untouched.
@@ -301,254 +134,165 @@ it('preserves clean JSON byte-for-byte and strips signature fields without corru
             'nested.document.cmsSignature',
             'nested.document.attachments.0.detachedSignature',
         );
+
+    // 3. R2 Finding #7: Syntactically valid JSON nested deeper than PHP's json_validate() limit (512)
+    // carrying a hidden `cmsSignature` MUST fail closed (allowed = false, status = 403, body = null),
+    // never returning allowed = true with unstripped raw bytes!
+    $deepNestedJson = str_repeat('{"a":', 520).'{"cmsSignature":"MIAGCSqGSIb3DQEHAqCAMIACAQExDzAN"}'.str_repeat('}', 520);
+    expect(json_validate($deepNestedJson))->toBeFalse();
+    $deepDecision = $guard->guard('POST', '/v1/payment-drafts', $deepNestedJson, draftOnly: true, contentType: 'application/json');
+    expect($deepDecision['allowed'])->toBeFalse()
+        ->and($deepDecision['status'])->toBe(403)
+        ->and($deepDecision['error_code'])->toBe(DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON)
+        ->and($deepDecision['body'])->toBeNull();
+    expect(fn () => $guard->assertAllowedAndSanitize('POST', '/v1/payment-drafts', $deepNestedJson, draftOnly: true))
+        ->toThrow(RuntimeException::class, DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON);
+
+    // 4. R2 Finding #7: Malformed JSON carrying signature fields MUST also fail closed with 403.
+    $malformedJson = '{"paymentId":"pay-bad","digestSignatures":["MII..."],}';
+    $malformedDecision = $guard->guard('POST', '/v1/payment-drafts', $malformedJson, draftOnly: true);
+    expect($malformedDecision['allowed'])->toBeFalse()
+        ->and($malformedDecision['status'])->toBe(403)
+        ->and($malformedDecision['error_code'])->toBe(DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON)
+        ->and($malformedDecision['body'])->toBeNull();
+
+    // 5. Spoofed non-JSON Content-Type smuggling JSON or forbidden fields MUST also fail closed.
+    $spoofedDecision = $guard->guard('POST', '/v1/payment-drafts', $deepNestedJson, draftOnly: true, contentType: 'text/plain');
+    expect($spoofedDecision['allowed'])->toBeFalse()
+        ->and($spoofedDecision['status'])->toBe(403);
+    $formSmuggle = $guard->guard('POST', '/v1/payment-drafts', 'amount=100&cmsSignature=MII...', draftOnly: true, contentType: 'application/x-www-form-urlencoded');
+    expect($formSmuggle['allowed'])->toBeFalse()
+        ->and($formSmuggle['status'])->toBe(403)
+        ->and($formSmuggle['error_code'])->toBe(DraftOnlyPayloadGuard::ERROR_CODE_SIGNING_FORBIDDEN);
 });
 
-it('enforces DraftOnlyPayloadGuard inside PhysicalHttpTransport before bytes leave the socket for draft_only profiles', function (): void {
-    // Validate ProxymaOptions & RouteProfile draft_only configuration binding.
-    $baseConfig = require dirname(__DIR__, 2).'/config/proxyma.php';
-    $compiledOptions = ProxymaOptions::fromArray([
-        ...$baseConfig,
-        'egress' => ['draft_only_profiles' => ['bank-openapi-draft']],
-    ]);
-    expect($compiledOptions->egress->draftOnlyProfiles)->toBe(['bank-openapi-draft']);
+it('matches draft_only_profiles against RouteProfile::profileKey even when route and host have distinct keys', function (): void {
+    $gostRegistry = new GostMtlsProfileRegistry;
+    $gostRegistry->register(
+        tenantId: 'tenant-100',
+        gatewayId: 'gw-gost-draft',
+        clientCertRef: 'vault://certs/tenant-100/gw-gost-draft.pem',
+        clientKeyRef: 'vault://keys/tenant-100/gw-gost-draft.key',
+        caBundleRef: 'vault://ca/national-root-ca.pem',
+        draftOnly: true,
+    );
 
-    $routeProfile = new RouteProfile(
+    $guard = DraftOnlyPayloadGuard::fromConfig(
+        ['draft_only_profiles' => ['bank-openapi-draft', 'treasury-*']],
+        $gostRegistry,
+    );
+
+    // B3 (R2): Catalog RouteProfile has profileKey = 'bank-openapi-draft', while routeKey and host
+    // have completely separate keys (`route-primary-01` and `egress-node-7.internal`).
+    $profile = new RouteProfile(
         id: Uuid::random(),
         tenantKey: new TenantKey('tenant-100'),
         profileKey: 'bank-openapi-draft',
         memberRouteIds: [Uuid::random()],
-        draftOnly: true,
     );
-    expect($routeProfile->draftOnly)->toBeTrue();
 
-    // Stand up a real local loopback HTTP server to inspect actual bytes arriving on the wire.
-    $tmpDir = sys_get_temp_dir().'/proxyma-draft-transport-'.bin2hex(random_bytes(6));
-    mkdir($tmpDir, 0700, true);
-    $logFile = $tmpDir.'/received.jsonl';
+    expect($guard->isDraftOnlyProfile(
+        profileKey: $profile->profileKey,
+        routeKey: 'route-primary-01',
+        egressKey: 'egress-pool-a',
+        host: 'egress-node-7.internal',
+    ))->toBeTrue();
 
-    $server = stream_socket_server('tcp://127.0.0.1:0', $errno, $errstr);
-    expect($server)->not->toBeFalse();
-    $serverName = (string) stream_socket_get_name($server, false);
-    $port = (int) substr($serverName, strrpos($serverName, ':') + 1);
+    // Signing endpoint MUST be blocked with 403 PXM_SIGNING_FORBIDDEN via profileKey match.
+    $blocked = $guard->guardRouteProfile(
+        profile: $profile,
+        method: 'POST',
+        uri: 'https://egress-node-7.internal/v1/payments/123/sign',
+        body: '{"amount":"100.00"}',
+        routeKey: 'route-primary-01',
+        egressKey: 'egress-pool-a',
+    );
+    expect($blocked['allowed'])->toBeFalse()
+        ->and($blocked['status'])->toBe(403)
+        ->and($blocked['error_code'])->toBe('PXM_SIGNING_FORBIDDEN');
 
-    // Server expects exactly 3 requests to reach the wire:
-    // 1) stripped draft POST, 2) clean draft POST, 3) non-draft_only /sign POST.
-    // The 3 blocked signing requests MUST NEVER connect to the server.
-    $expectedWireRequests = 3;
-    $pid = function_exists('pcntl_fork') ? pcntl_fork() : -1;
-    if ($pid === 0) {
-        for ($i = 0; $i < $expectedWireRequests; $i++) {
-            $client = @stream_socket_accept($server, 5);
-            if (! is_resource($client)) {
-                break;
-            }
-            stream_set_timeout($client, 2);
-            $raw = '';
-            while (! str_contains($raw, "\r\n\r\n")) {
-                $chunk = fread($client, 4096);
-                if ($chunk === false || $chunk === '') {
-                    break;
-                }
-                $raw .= $chunk;
-            }
-            $headerEnd = strpos($raw, "\r\n\r\n");
-            $head = $headerEnd === false ? $raw : substr($raw, 0, $headerEnd);
-            $body = $headerEnd === false ? '' : substr($raw, $headerEnd + 4);
-            $contentLength = 0;
-            if (preg_match('/^Content-Length:\s*(\d+)/im', $head, $m) === 1) {
-                $contentLength = (int) $m[1];
-            }
-            while (strlen($body) < $contentLength) {
-                $chunk = fread($client, $contentLength - strlen($body));
-                if ($chunk === false || $chunk === '') {
-                    break;
-                }
-                $body .= $chunk;
-            }
-            $firstLine = strtok($head, "\r\n");
-            file_put_contents($logFile, json_encode([
-                'request_line' => $firstLine,
-                'body' => $body,
-                'content_length' => $contentLength,
-            ], JSON_THROW_ON_ERROR)."\n", FILE_APPEND);
-            fwrite($client, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}");
-            fclose($client);
-        }
-        exit(0);
-    }
+    // Draft endpoint MUST strip signature fields via profileKey match.
+    $sanitized = $guard->guardRouteProfile(
+        profile: $profile,
+        method: 'POST',
+        uri: 'https://egress-node-7.internal/v1/payment-drafts',
+        body: '{"paymentId":"draft-77","meta":{},"digestSignatures":["MII..."],"otpCode":"123456"}',
+        routeKey: 'route-primary-01',
+        egressKey: 'egress-pool-a',
+    );
+    expect($sanitized['allowed'])->toBeTrue()
+        ->and($sanitized['body'])->toBe('{"paymentId":"draft-77","meta":{}}')
+        ->and($sanitized['stripped_fields'])->toBe(['digestSignatures', 'otpCode']);
 
-    expect($pid)->toBeGreaterThan(0);
+    // Wildcard prefix pattern `treasury-*` matches profileKey.
+    $wildcardDecision = $guard->guardForProfile(
+        method: 'POST',
+        uri: '/api/execute-payment',
+        body: '{"amount":"50"}',
+        profileKey: 'treasury-bank-v2',
+        routeKey: 'other-route',
+    );
+    expect($wildcardDecision['allowed'])->toBeFalse()
+        ->and($wildcardDecision['status'])->toBe(403);
 
-    try {
-        $pdo = new PDO('sqlite::memory:');
-        $connection = new SQLiteConnection($pdo, ':memory:');
-        $scope = new ConnectionScope($connection, new DatabaseTransactionsManager);
-        $sealer = new WireSealer($scope, str_repeat('d', 32));
+    // GOST mTLS registry `draft_only = true` matches for the owning tenant only.
+    $gostDecision = $guard->guardForProfile(
+        method: 'POST',
+        uri: '/v2/orders/987/confirm',
+        body: '{"confirm":true}',
+        routeKey: 'gw-gost-draft',
+        tenantId: 'tenant-100',
+    );
+    expect($gostDecision['allowed'])->toBeFalse()
+        ->and($gostDecision['status'])->toBe(403);
 
-        $gostRegistry = new GostMtlsProfileRegistry;
-        $gostRegistry->register(
-            tenantId: 'tenant-100',
-            gatewayId: 'gw-gost-draft',
-            clientCertRef: 'vault://certs/tenant-100/gw-gost-draft.pem',
-            clientKeyRef: 'vault://keys/tenant-100/gw-gost-draft.key',
-            caBundleRef: 'vault://ca/national-root-ca.pem',
-            draftOnly: true,
-        );
-
-        $transport = new PhysicalHttpTransport(
-            scope: $scope,
-            sealer: $sealer,
-            draftOnlyProfiles: $compiledOptions->egress->draftOnlyProfiles,
-            gostProfiles: $gostRegistry,
-        );
-
-        // A. Signing URI blocked via `draftOnlyProfiles` binding BEFORE touching socket.
-        $capSign = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/v1/payments/123/sign?urgent=1',
-            '{"amount":"100.00"}',
-            routeKey: 'bank-openapi-draft',
-        );
-        $resSign = $transport->sendOnce($capSign);
-        expect($resSign->wasDelivered())->toBeTrue()
-            ->and($resSign->wireBytes)->toBe(0)
-            ->and($resSign->response?->statusCode)->toBe(403)
-            ->and($resSign->response?->header('x-proxyma-error-code'))->toBe('PXM_SIGNING_FORBIDDEN')
-            ->and($resSign->response?->body->bytes())->toContain('PXM_SIGNING_FORBIDDEN')
-            ->and($capSign->isConsumed())->toBeTrue();
-
-        // B. Execution URI blocked via `GostMtlsProfileRegistry` `draft_only = true` binding.
-        $capConfirm = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/v2/orders/987/confirm/',
-            '{"confirm":true}',
-            routeKey: 'gw-gost-draft',
-        );
-        $resConfirm = $transport->sendOnce($capConfirm);
-        expect($resConfirm->response?->statusCode)->toBe(403)
-            ->and($resConfirm->response?->header('x-proxyma-error-code'))->toBe('PXM_SIGNING_FORBIDDEN')
-            ->and($resConfirm->wireBytes)->toBe(0);
-
-        // C. Submit-signed URI blocked via `WireRequest(draftOnly: true)` binding.
-        $capSubmit = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/api/v1/submit-signed',
-            '{"signed":true}',
-            routeKey: 'unlisted-route',
-            draftOnly: true,
-        );
-        $resSubmit = $transport->sendOnce($capSubmit);
-        expect($resSubmit->response?->statusCode)->toBe(403)
-            ->and($resSubmit->response?->header('x-proxyma-error-code'))->toBe('PXM_SIGNING_FORBIDDEN')
-            ->and($resSubmit->wireBytes)->toBe(0);
-
-        // D. Draft POST with signature fields has signature/OTP fields stripped BEFORE wire transmission,
-        // preserving `{}` and 64-bit integers and updating Content-Length.
-        $dirtyDraft = '{"paymentId":"draft-77","meta":{},"seq":9007199254740993,"digestSignatures":["MII..."],"cmsSignature":"CMS","detachedSignature":"DET","otpCode":"123456"}';
-        $capDirty = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/v1/payment-drafts',
-            $dirtyDraft,
-            routeKey: 'bank-openapi-draft',
-            headers: [
-                'Content-Type' => 'application/json',
-            ],
-        );
-        $resDirty = $transport->sendOnce($capDirty);
-        expect($resDirty->failure)->toBeNull()
-            ->and($resDirty->response?->statusCode)->toBe(200);
-
-        // E. Clean draft POST reaches the wire byte-for-byte identical.
-        $cleanDraft = '{ "paymentId": "draft-78", "meta": {}, "bigId": 18446744073709551615 }';
-        $capClean = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/v1/payment-drafts',
-            $cleanDraft,
-            routeKey: 'bank-openapi-draft',
-        );
-        $resClean = $transport->sendOnce($capClean);
-        expect($resClean->failure)->toBeNull()
-            ->and($resClean->response?->statusCode)->toBe(200);
-
-        // F. Non-draft_only profile passes through normally.
-        $capNonDraft = buildAuthorizedHttpCapability(
-            $scope,
-            $sealer,
-            $port,
-            'POST',
-            '/v1/payments/123/sign',
-            '{"allowed":true}',
-            routeKey: 'standard-non-draft-route',
-            draftOnly: false,
-        );
-        $resNonDraft = $transport->sendOnce($capNonDraft);
-        expect($resNonDraft->failure)->toBeNull()
-            ->and($resNonDraft->response?->statusCode)->toBe(200);
-
-        pcntl_waitpid($pid, $status);
-
-        $lines = array_values(array_filter(explode("\n", (string) file_get_contents($logFile))));
-        expect($lines)->toHaveCount(3);
-
-        $wireRequests = array_map(static fn (string $line): array => json_decode($line, true, flags: JSON_THROW_ON_ERROR), $lines);
-
-        // Request 1: dirty draft arrived stripped with `{}` and large integer intact.
-        expect($wireRequests[0]['request_line'])->toBe('POST /v1/payment-drafts HTTP/1.1')
-            ->and($wireRequests[0]['body'])->toBe('{"paymentId":"draft-77","meta":{},"seq":9007199254740993}')
-            ->and($wireRequests[0]['content_length'])->toBe(strlen('{"paymentId":"draft-77","meta":{},"seq":9007199254740993}'));
-
-        // Request 2: clean draft arrived byte-for-byte identical.
-        expect($wireRequests[1]['request_line'])->toBe('POST /v1/payment-drafts HTTP/1.1')
-            ->and($wireRequests[1]['body'])->toBe($cleanDraft);
-
-        // Request 3: non-draft_only profile passed through to /sign.
-        expect($wireRequests[2]['request_line'])->toBe('POST /v1/payments/123/sign HTTP/1.1')
-            ->and($wireRequests[2]['body'])->toBe('{"allowed":true}');
-    } finally {
-        @fclose($server);
-        cleanupTempDirRecursive($tmpDir);
-    }
+    // Unlisted non-draft profile passes through cleanly.
+    $nonDraftProfile = new RouteProfile(
+        id: Uuid::random(),
+        tenantKey: new TenantKey('tenant-100'),
+        profileKey: 'public-rates-feed',
+        memberRouteIds: [Uuid::random()],
+    );
+    $allowed = $guard->guardRouteProfile(
+        profile: $nonDraftProfile,
+        method: 'POST',
+        uri: '/v1/payments/123/sign',
+        body: '{"allowed":true}',
+    );
+    expect($allowed['allowed'])->toBeTrue()
+        ->and($allowed['body'])->toBe('{"allowed":true}');
 });
 
-it('verifies RS256, standard EC JWK ES256, and real cryptographic GOST R 34.10-2012-256 JWS webhooks and enforces cross-process replay protection', function (): void {
+it('enforces replay retention strictly exceeding 2x clock skew, race-safe locked pruning, and RS256/ES256/GOST JWS verification', function (): void {
     $now = new DateTimeImmutable('2026-12-05T12:00:00Z');
     $replayDir = sys_get_temp_dir().'/proxyma-replay-test-'.bin2hex(random_bytes(6));
-    $replayStore = new FileWebhookReplayStore($replayDir);
+
+    // M10 (R2): Reject jtiRetentionSeconds <= 2 * maxClockSkewSeconds so a webhook accepted at
+    // `iat - skew` cannot be replayed before `iat + skew` expires.
+    expect(fn () => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 300, replayDirectory: $replayDir))
+        ->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 600, replayDirectory: $replayDir))
+        ->toThrow(InvalidArgumentException::class);
 
     try {
         // 1. Verify official RFC 6986 Streebog-256 test vectors (M1 and M2).
         $m1 = '012345678901234567890123456789012345678901234567890123456789012';
-        expect(bin2hex(Gost34102012Verifier::streebog256($m1)))
+        expect(bin2hex(PxmWebhookVerifier::streebog256($m1)))
             ->toBe('9d151eefd8590b89daa6ba6cb74af9275dd051026bb149a452fd84e5e57b5500');
 
         $m2 = (string) hex2bin('d1e520e2e5f2f0e82c20d1f2f0e8e1eee6e820e2edf3f6e82c20e2e5fef2fa20f120eceef0ff20f1f2f0e5ebe0ece820ede020f5f0e0e1f0fbff20efebfaeafb20c8e3eef0e5e2fb');
-        expect(bin2hex(Gost34102012Verifier::streebog256($m2)))
+        expect(bin2hex(PxmWebhookVerifier::streebog256($m2)))
             ->toBe('9dd2fe4e90409e5da87f53976d7405b0c0cac628fc669a741d50063c557e8f50');
 
         // 2. Verify official RFC 7091 Section 7.1 GOST R 34.10-2012-256 test vector.
         $rfc7091Private = (string) hex2bin('7A929ADE789BB9BE10ED359DD39A72C11B60961F49397EEE1D19CE9891EC3B28');
         $rfc7091Nonce = (string) hex2bin('77105C9B20BCD3122823C8CF6FCC7B956DE33814E95B7FE64FED924594DCEAB3');
         $rfc7091DigestWire = strrev((string) hex2bin('2DFBC1B372D89A1188C09C52E0EEC61FCE52032AB1022E8E67ECE6672B043EE5'));
-        $rfc7091Pub = Gost34102012Verifier::derivePublicKey($rfc7091Private, Gost34102012Verifier::CURVE_RFC7091_TEST);
-        $rfc7091Sig = Gost34102012Verifier::signDigest($rfc7091DigestWire, $rfc7091Private, Gost34102012Verifier::CURVE_RFC7091_TEST, $rfc7091Nonce);
+        $rfc7091Pub = PxmWebhookVerifier::gostDerivePublicKey($rfc7091Private, PxmWebhookVerifier::CURVE_RFC7091_TEST);
+        $rfc7091Sig = PxmWebhookVerifier::gostSignDigest($rfc7091DigestWire, $rfc7091Private, PxmWebhookVerifier::CURVE_RFC7091_TEST, $rfc7091Nonce);
         expect(strtoupper(bin2hex($rfc7091Sig)))
             ->toBe('41AA28D2F1AB148280CD9ED56FEDA41974053554A42767B83AD043FD39DC049301456C64BA4642A1653C235A98A60249BCD6D3F746B631DF928014F6C5BF9C40')
-            ->and(Gost34102012Verifier::verifyDigest($rfc7091DigestWire, $rfc7091Sig, $rfc7091Pub['x'], $rfc7091Pub['y'], Gost34102012Verifier::CURVE_RFC7091_TEST))
+            ->and(PxmWebhookVerifier::gostVerifyDigest($rfc7091DigestWire, $rfc7091Sig, $rfc7091Pub['x'], $rfc7091Pub['y'], PxmWebhookVerifier::CURVE_RFC7091_TEST))
             ->toBeTrue();
 
         // 3. Real ephemeral RSA-2048 JWK (RS256).
@@ -582,69 +326,72 @@ it('verifies RS256, standard EC JWK ES256, and real cryptographic GOST R 34.10-2
             'y' => PxmWebhookVerifier::base64UrlEncode(str_pad($ecDetails['ec']['y'], 32, "\x00", STR_PAD_LEFT)),
         ];
 
-        // 5. Real cryptographic GOST R 34.10-2012-256 keypair on CryptoPro-A (`id-tc26-gost-3410-2012-256-paramSetB`).
+        // 5. Real cryptographic GOST R 34.10-2012-256 keypair on CryptoPro-A.
         $gostPrivateKey = (string) hex2bin('3B4F5A6E7D8C9B0A1F2E3D4C5B6A79887766554433221100AABBCCDDEEFF0123');
-        $gostPublic = Gost34102012Verifier::derivePublicKey($gostPrivateKey, Gost34102012Verifier::CURVE_CRYPTOPRO_A);
+        $gostPublic = PxmWebhookVerifier::gostDerivePublicKey($gostPrivateKey, PxmWebhookVerifier::CURVE_CRYPTOPRO_A);
         $gostJwk = [
             'kty' => 'GOST',
-            'crv' => Gost34102012Verifier::CURVE_CRYPTOPRO_A,
+            'crv' => PxmWebhookVerifier::CURVE_CRYPTOPRO_A,
             'kid' => 'gost-k1',
             'x' => PxmWebhookVerifier::base64UrlEncode($gostPublic['x']),
             'y' => PxmWebhookVerifier::base64UrlEncode($gostPublic['y']),
         ];
 
-        // Instantiate verifier WITHOUT any custom GOST callback — uses built-in cryptographic verification!
         $verifier = new PxmWebhookVerifier(
             maxClockSkewSeconds: 300,
-            jtiRetentionSeconds: 900,
-            replayStore: $replayStore,
+            jtiRetentionSeconds: 601,
+            replayDirectory: $replayDir,
         );
-        $verifier->cacheJwks('bank-rs', [$rs256Jwk], ttlSeconds: 600, nowUtc: $now);
-        $verifier->cacheJwks('bank-es', [$es256Jwk], ttlSeconds: 600, nowUtc: $now);
-        $verifier->cacheJwks('bank-gost', [$gostJwk], ttlSeconds: 600, nowUtc: $now);
+        $verifier->cacheJwks('bank-rs', [$rs256Jwk], ttlSeconds: 1800, nowUtc: $now->modify('-300 seconds'));
+        $verifier->cacheJwks('bank-es', [$es256Jwk], ttlSeconds: 1800, nowUtc: $now->modify('-300 seconds'));
+        $verifier->cacheJwks('bank-gost', [$gostJwk], ttlSeconds: 1800, nowUtc: $now->modify('-300 seconds'));
 
-        // --- RS256 verification ---
+        // --- M10 boundary test: delivered at earliest valid instant `iat - 300`, replayed at latest inclusive instant `iat + 300` ---
         $rsHeader = PxmWebhookVerifier::base64UrlEncode(json_encode(['alg' => 'RS256', 'kid' => 'bank-rs256-k1', 'typ' => 'JWT'], JSON_THROW_ON_ERROR));
-        $rsPayload = PxmWebhookVerifier::base64UrlEncode(json_encode(['jti' => 'evt-rs-001', 'iat' => $now->getTimestamp(), 'event' => 'statement.ready'], JSON_THROW_ON_ERROR));
+        $rsPayload = PxmWebhookVerifier::base64UrlEncode(json_encode(['jti' => 'evt-rs-window', 'iat' => $now->getTimestamp(), 'event' => 'statement.ready'], JSON_THROW_ON_ERROR));
         $rsSig = '';
         expect(openssl_sign($rsHeader.'.'.$rsPayload, $rsSig, $rsa, OPENSSL_ALGO_SHA256))->toBeTrue();
         $validRsJws = $rsHeader.'.'.$rsPayload.'.'.PxmWebhookVerifier::base64UrlEncode($rsSig);
 
-        // Tampered signature MUST fail with 401 and MUST NOT poison `evt-rs-001` in replay store.
+        // Tampered signature MUST fail with 401 and MUST NOT poison `evt-rs-window` in replay store.
         $badRsSig = $rsSig;
         $badRsSig[0] = chr(ord($badRsSig[0]) ^ 0xFF);
-        $failRs = $verifier->verify($rsHeader.'.'.$rsPayload.'.'.PxmWebhookVerifier::base64UrlEncode($badRsSig), 'bank-rs', $now);
+        $failRs = $verifier->verify($rsHeader.'.'.$rsPayload.'.'.PxmWebhookVerifier::base64UrlEncode($badRsSig), 'bank-rs', $now->modify('-300 seconds'));
         expect($failRs['verified'])->toBeFalse()
             ->and($failRs['status'])->toBe(401)
             ->and($failRs['error_code'])->toBe('PXM_WEBHOOK_INVALID_SIGNATURE');
 
-        $okRs = $verifier->verify($validRsJws, 'bank-rs', $now);
-        expect($okRs['verified'])->toBeTrue()
-            ->and($okRs['status'])->toBe(200)
-            ->and($okRs['jti'])->toBe('evt-rs-001');
+        $okEarly = $verifier->verify($validRsJws, 'bank-rs', $now->modify('-300 seconds'));
+        expect($okEarly['verified'])->toBeTrue()
+            ->and($okEarly['status'])->toBe(200);
 
-        // Replay in a SECOND independent PxmWebhookVerifier instance sharing the persistent store MUST fail with 401.
+        // Replay at the final inclusive timestamp `iat + 300` MUST STILL be rejected as a replay!
+        $replayAtEndOfWindow = $verifier->verify($validRsJws, 'bank-rs', $now->modify('+300 seconds'));
+        expect($replayAtEndOfWindow['verified'])->toBeFalse()
+            ->and($replayAtEndOfWindow['status'])->toBe(401)
+            ->and($replayAtEndOfWindow['error_code'])->toBe('PXM_WEBHOOK_REPLAY_DETECTED');
+
+        // Replay in a SECOND independent PxmWebhookVerifier instance sharing the persistent directory MUST fail with 401.
         $secondVerifier = new PxmWebhookVerifier(
             maxClockSkewSeconds: 300,
-            jtiRetentionSeconds: 900,
-            replayStore: new FileWebhookReplayStore($replayDir),
+            jtiRetentionSeconds: 601,
+            replayDirectory: $replayDir,
         );
-        $secondVerifier->cacheJwks('bank-rs', [$rs256Jwk], ttlSeconds: 600, nowUtc: $now);
+        $secondVerifier->cacheJwks('bank-rs', [$rs256Jwk], ttlSeconds: 1800, nowUtc: $now->modify('-300 seconds'));
         $replaySecondInstance = $secondVerifier->verify($validRsJws, 'bank-rs', $now);
         expect($replaySecondInstance['verified'])->toBeFalse()
             ->and($replaySecondInstance['status'])->toBe(401)
             ->and($replaySecondInstance['error_code'])->toBe('PXM_WEBHOOK_REPLAY_DETECTED');
 
-        // Replay in a SEPARATE PHP SUBPROCESS sharing the persistent store MUST also fail with 401.
+        // Replay in a SEPARATE PHP SUBPROCESS sharing the replay directory MUST also fail with 401.
         $autoloadPath = dirname(__DIR__, 4).'/vendor/autoload.php';
         $childScript = sprintf(
-            'require %s; $store = new %s(%s); $v = new %s(300, 900, null, $store); $v->cacheJwks("bank-rs", [%s], 600, new DateTimeImmutable(%s)); $r = $v->verify(%s, "bank-rs", new DateTimeImmutable(%s)); echo json_encode($r, JSON_THROW_ON_ERROR);',
+            'require %s; $v = new %s(300, 601, null, %s); $v->cacheJwks("bank-rs", [%s], 1800, new DateTimeImmutable(%s)); $r = $v->verify(%s, "bank-rs", new DateTimeImmutable(%s)); echo json_encode($r, JSON_THROW_ON_ERROR);',
             var_export($autoloadPath, true),
-            FileWebhookReplayStore::class,
-            var_export($replayDir, true),
             PxmWebhookVerifier::class,
+            var_export($replayDir, true),
             var_export($rs256Jwk, true),
-            var_export($now->format(DATE_ATOM), true),
+            var_export($now->modify('-300 seconds')->format(DATE_ATOM), true),
             var_export($validRsJws, true),
             var_export($now->format(DATE_ATOM), true),
         );
@@ -686,11 +433,11 @@ it('verifies RS256, standard EC JWK ES256, and real cryptographic GOST R 34.10-2
             ->and($failEs['status'])->toBe(401)
             ->and($failEs['error_code'])->toBe('PXM_WEBHOOK_INVALID_SIGNATURE');
 
-        // --- Real cryptographic GOST R 34.10-2012-256 verification (both `gost34.10-2012` and `GOSTR3410_2012_256`) ---
+        // --- Real cryptographic GOST R 34.10-2012-256 verification ---
         foreach (PxmWebhookVerifier::GOST_ALGORITHMS as $index => $gostAlg) {
             $gostHeader = PxmWebhookVerifier::base64UrlEncode(json_encode(['alg' => $gostAlg, 'kid' => 'gost-k1'], JSON_THROW_ON_ERROR));
             $gostPayload = PxmWebhookVerifier::base64UrlEncode(json_encode(['jti' => "evt-gost-00{$index}", 'iat' => $now->getTimestamp(), 'tx' => "op-7{$index}"], JSON_THROW_ON_ERROR));
-            $gostRawSig = Gost34102012Verifier::sign($gostHeader.'.'.$gostPayload, $gostPrivateKey, Gost34102012Verifier::CURVE_CRYPTOPRO_A);
+            $gostRawSig = PxmWebhookVerifier::gostSign($gostHeader.'.'.$gostPayload, $gostPrivateKey, PxmWebhookVerifier::CURVE_CRYPTOPRO_A);
             $validGostJws = $gostHeader.'.'.$gostPayload.'.'.PxmWebhookVerifier::base64UrlEncode($gostRawSig);
 
             $okGost = $verifier->verify($validGostJws, 'bank-gost', $now);
@@ -698,7 +445,6 @@ it('verifies RS256, standard EC JWK ES256, and real cryptographic GOST R 34.10-2
                 ->and($okGost['status'])->toBe(200)
                 ->and($okGost['alg'])->toBe($gostAlg);
 
-            // Tampered signature MUST fail with 401.
             $badGostSig = $gostRawSig;
             $badGostSig[10] = chr(ord($badGostSig[10]) ^ 0xFF);
             $badGostPayload = PxmWebhookVerifier::base64UrlEncode(json_encode(['jti' => "evt-gost-bad-{$index}", 'iat' => $now->getTimestamp()], JSON_THROW_ON_ERROR));
@@ -711,14 +457,32 @@ it('verifies RS256, standard EC JWK ES256, and real cryptographic GOST R 34.10-2
         // Expired timestamp (> 300s skew) MUST fail with 401.
         $gostHeader = PxmWebhookVerifier::base64UrlEncode(json_encode(['alg' => 'gost34.10-2012', 'kid' => 'gost-k1'], JSON_THROW_ON_ERROR));
         $stalePayload = PxmWebhookVerifier::base64UrlEncode(json_encode(['jti' => 'evt-stale-001', 'iat' => $now->getTimestamp() - 900], JSON_THROW_ON_ERROR));
-        $staleSig = Gost34102012Verifier::sign($gostHeader.'.'.$stalePayload, $gostPrivateKey, Gost34102012Verifier::CURVE_CRYPTOPRO_A);
+        $staleSig = PxmWebhookVerifier::gostSign($gostHeader.'.'.$stalePayload, $gostPrivateKey, PxmWebhookVerifier::CURVE_CRYPTOPRO_A);
         $failStale = $verifier->verify($gostHeader.'.'.$stalePayload.'.'.PxmWebhookVerifier::base64UrlEncode($staleSig), 'bank-gost', $now);
         expect($failStale['verified'])->toBeFalse()
             ->and($failStale['status'])->toBe(401)
             ->and($failStale['error_code'])->toBe('PXM_WEBHOOK_TIMESTAMP_EXPIRED');
 
-        // Pruning expired replay entries cleans up the store directory.
-        expect($replayStore->pruneExpired($now->getTimestamp() + 1000))->toBeGreaterThanOrEqual(4);
+        // R2 Finding #6: pruneExpiredReplayTokens() MUST hold LOCK_EX across unlink() and MUST NOT
+        // delete a token file currently locked by a concurrent claimer.
+        $tokenFiles = glob($replayDir.'/*.jti') ?: [];
+        expect($tokenFiles)->not->toBeEmpty();
+        $lockedFile = $tokenFiles[0];
+        $lockHandle = fopen($lockedFile, 'c+b');
+        expect($lockHandle)->not->toBeFalse();
+        expect(flock($lockHandle, LOCK_EX))->toBeTrue();
+        try {
+            // Even when pruning far in the future, the exclusively locked file MUST NOT be deleted.
+            $verifier->pruneExpiredReplayTokens($now->getTimestamp() + 2000);
+            expect(is_file($lockedFile))->toBeTrue();
+        } finally {
+            flock($lockHandle, LOCK_UN);
+            fclose($lockHandle);
+        }
+
+        // Once unlocked and expired, pruneExpiredReplayTokens() removes the remaining expired file.
+        expect($verifier->pruneExpiredReplayTokens($now->getTimestamp() + 2000))->toBe(1)
+            ->and(is_file($lockedFile))->toBeFalse();
     } finally {
         cleanupTempDirRecursive($replayDir);
     }

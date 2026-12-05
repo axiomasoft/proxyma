@@ -36,7 +36,6 @@ final readonly class WireRequest implements JsonSerializable
         public ?ContentHash $sealDigest = null,
         public string $trafficClass = 'default',
         public ResponseProfile $responseProfile = new ResponseProfile,
-        public bool $draftOnly = false,
     ) {
         if (preg_match('/^[a-z][a-z0-9_.:-]{0,63}$/D', $trafficClass) !== 1) {
             throw new InvalidArgumentException('Invalid traffic class.');
@@ -86,7 +85,6 @@ final readonly class WireRequest implements JsonSerializable
             'traffic_class' => $trafficClass,
             'response_profile' => [$responseProfile->kind, $responseProfile->maxWireBytes, $responseProfile->maxEntityBytes,
                 $responseProfile->maxTextBytes, $responseProfile->charsetDefault],
-            'draft_only' => $draftOnly,
         ], JSON_THROW_ON_ERROR));
     }
 

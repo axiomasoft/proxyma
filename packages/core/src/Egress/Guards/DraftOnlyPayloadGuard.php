@@ -6,7 +6,10 @@ namespace Proxyma\Egress\Guards;
 
 use InvalidArgumentException;
 use Packman\Attributes\Api;
+use Proxyma\Domain\Catalog\RouteProfile;
+use Proxyma\Tls\GostMtlsProfileRegistry;
 use RuntimeException;
+use Throwable;
 
 /**
  * Hard outbound egress guard for banking OpenAPI profiles operating in `draft_only = true` mode.
@@ -26,6 +29,178 @@ final readonly class DraftOnlyPayloadGuard
     public const int HTTP_STATUS_FORBIDDEN = 403;
 
     public const string ERROR_CODE_SIGNING_FORBIDDEN = 'PXM_SIGNING_FORBIDDEN';
+
+    public const string ERROR_CODE_INVALID_JSON = 'PXM_INVALID_JSON_PAYLOAD';
+
+    /** @var list<string> */
+    private array $draftOnlyProfiles;
+
+    /**
+     * @param  list<string>  $draftOnlyProfiles  Profile/route/egress/host keys or wildcard patterns enforced in `draft_only` mode.
+     */
+    public function __construct(
+        array $draftOnlyProfiles = [],
+        private ?GostMtlsProfileRegistry $gostProfiles = null,
+    ) {
+        $normalized = [];
+        foreach ($draftOnlyProfiles as $entry) {
+            $trimmed = strtolower(trim($entry));
+            if ($trimmed !== '') {
+                $normalized[] = $trimmed;
+            }
+        }
+        $this->draftOnlyProfiles = array_values(array_unique($normalized));
+    }
+
+    /**
+     * Construct a guard from an `egress` configuration array (`['draft_only_profiles' => [...]]`).
+     *
+     * @param  array<string, mixed>  $egressConfig
+     */
+    public static function fromConfig(array $egressConfig, ?GostMtlsProfileRegistry $gostProfiles = null): self
+    {
+        $raw = $egressConfig['draft_only_profiles'] ?? [];
+        $profiles = [];
+        if (is_array($raw)) {
+            foreach ($raw as $entry) {
+                if (is_string($entry) && trim($entry) !== '') {
+                    $profiles[] = $entry;
+                }
+            }
+        }
+
+        return new self($profiles, $gostProfiles);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function draftOnlyProfiles(): array
+    {
+        return $this->draftOnlyProfiles;
+    }
+
+    /**
+     * Determine whether an outbound call belongs to a `draft_only` banking profile by checking
+     * the explicit flag, `profileKey`, `routeKey`, `egressKey`, `host`, and any registered GOST
+     * mTLS profile for the tenant.
+     */
+    public function isDraftOnlyProfile(
+        ?string $profileKey = null,
+        ?string $routeKey = null,
+        ?string $egressKey = null,
+        ?string $host = null,
+        ?string $tenantId = null,
+        ?bool $explicitDraftOnly = null,
+    ): bool {
+        if ($explicitDraftOnly === true) {
+            return true;
+        }
+
+        $candidates = array_values(array_filter(
+            [$profileKey, $routeKey, $egressKey, $host],
+            static fn (?string $v): bool => $v !== null && trim($v) !== '',
+        ));
+
+        foreach ($candidates as $candidate) {
+            $needle = strtolower(trim($candidate));
+            foreach ($this->draftOnlyProfiles as $pattern) {
+                if ($needle === $pattern) {
+                    return true;
+                }
+                if (str_ends_with($pattern, '*') && str_starts_with($needle, substr($pattern, 0, -1))) {
+                    return true;
+                }
+            }
+        }
+
+        if ($this->gostProfiles !== null && $tenantId !== null && trim($tenantId) !== '') {
+            foreach ([$profileKey, $routeKey, $egressKey] as $gatewayCandidate) {
+                if ($gatewayCandidate !== null && trim($gatewayCandidate) !== ''
+                    && $this->gostProfiles->isDraftOnly($tenantId, $gatewayCandidate)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Evaluate an outbound request bound to a catalog `RouteProfile`, matching `profileKey`
+     * (in addition to route/egress/host keys and GOST mTLS registry) against `draft_only_profiles`.
+     *
+     * @param  string|array<array-key, mixed>|null  $body
+     * @return array{
+     *     allowed: bool,
+     *     status: int,
+     *     error_code: ?string,
+     *     matched_pattern: ?string,
+     *     body: string|array<array-key, mixed>|null,
+     *     stripped_fields: list<string>
+     * }
+     */
+    public function guardRouteProfile(
+        RouteProfile $profile,
+        string $method,
+        string $uri,
+        string|array|null $body = null,
+        ?string $routeKey = null,
+        ?string $egressKey = null,
+        ?string $host = null,
+        ?string $contentType = null,
+        ?bool $explicitDraftOnly = null,
+    ): array {
+        $parsedHost = $host ?? (is_string($h = parse_url($uri, PHP_URL_HOST)) ? $h : null);
+        $draftOnly = $this->isDraftOnlyProfile(
+            profileKey: $profile->profileKey,
+            routeKey: $routeKey,
+            egressKey: $egressKey,
+            host: $parsedHost,
+            tenantId: $profile->tenantKey->value,
+            explicitDraftOnly: $explicitDraftOnly,
+        );
+
+        return $this->guard($method, $uri, $body, $draftOnly, $contentType);
+    }
+
+    /**
+     * Evaluate an outbound request for a named profile/route/egress/host tuple.
+     *
+     * @param  string|array<array-key, mixed>|null  $body
+     * @return array{
+     *     allowed: bool,
+     *     status: int,
+     *     error_code: ?string,
+     *     matched_pattern: ?string,
+     *     body: string|array<array-key, mixed>|null,
+     *     stripped_fields: list<string>
+     * }
+     */
+    public function guardForProfile(
+        string $method,
+        string $uri,
+        string|array|null $body = null,
+        ?string $profileKey = null,
+        ?string $routeKey = null,
+        ?string $egressKey = null,
+        ?string $host = null,
+        ?string $tenantId = null,
+        ?bool $explicitDraftOnly = null,
+        ?string $contentType = null,
+    ): array {
+        $parsedHost = $host ?? (is_string($h = parse_url($uri, PHP_URL_HOST)) ? $h : null);
+        $draftOnly = $this->isDraftOnlyProfile(
+            profileKey: $profileKey,
+            routeKey: $routeKey,
+            egressKey: $egressKey,
+            host: $parsedHost,
+            tenantId: $tenantId,
+            explicitDraftOnly: $explicitDraftOnly,
+        );
+
+        return $this->guard($method, $uri, $body, $draftOnly, $contentType);
+    }
 
     /** @var list<string> */
     public const array BLOCKED_URI_PATTERNS = [
@@ -66,6 +241,7 @@ final readonly class DraftOnlyPayloadGuard
         string $uri,
         string|array|null $body = null,
         bool $draftOnly = true,
+        ?string $contentType = null,
     ): array {
         if (trim($method) === '') {
             throw new InvalidArgumentException('HTTP method must be non-empty.');
@@ -99,8 +275,48 @@ final readonly class DraftOnlyPayloadGuard
 
         if (is_array($body)) {
             $sanitizedBody = $this->stripRecursive($body, '', $stripped);
-        } elseif (is_string($body) && trim($body) !== '' && json_validate($body)) {
-            $sanitizedBody = $this->stripJsonString($body, $stripped);
+        } elseif (is_string($body) && trim($body) !== '') {
+            $mustTreatAsJson = $contentType === null
+                || self::isJsonContentType($contentType)
+                || self::looksLikeJson($body);
+
+            if ($mustTreatAsJson) {
+                // Fail CLOSED whenever JSON validation fails (including malformed JSON or
+                // valid JSON nested deeper than PHP's json_validate depth limit) so an
+                // uninspected draft payload with signature/OTP fields can NEVER leave the socket.
+                if (! json_validate($body)) {
+                    return [
+                        'allowed' => false,
+                        'status' => self::HTTP_STATUS_FORBIDDEN,
+                        'error_code' => self::ERROR_CODE_INVALID_JSON,
+                        'matched_pattern' => 'invalid_or_unverifiable_json',
+                        'body' => null,
+                        'stripped_fields' => [],
+                    ];
+                }
+
+                try {
+                    $sanitizedBody = $this->stripJsonString($body, $stripped);
+                } catch (Throwable) {
+                    return [
+                        'allowed' => false,
+                        'status' => self::HTTP_STATUS_FORBIDDEN,
+                        'error_code' => self::ERROR_CODE_INVALID_JSON,
+                        'matched_pattern' => 'invalid_or_unverifiable_json',
+                        'body' => null,
+                        'stripped_fields' => [],
+                    ];
+                }
+            } elseif ($this->containsForbiddenNonJsonField($body)) {
+                return [
+                    'allowed' => false,
+                    'status' => self::HTTP_STATUS_FORBIDDEN,
+                    'error_code' => self::ERROR_CODE_SIGNING_FORBIDDEN,
+                    'matched_pattern' => 'forbidden_crypto_field',
+                    'body' => null,
+                    'stripped_fields' => [],
+                ];
+            }
         }
 
         return [
@@ -115,7 +331,7 @@ final readonly class DraftOnlyPayloadGuard
 
     /**
      * Assert that the outbound request is permitted under `draft_only` policy and return
-     * the sanitized body + stripped field paths, throwing HTTP 403 `PXM_SIGNING_FORBIDDEN` on violation.
+     * the sanitized body + stripped field paths, throwing HTTP 403 on violation.
      *
      * @param  string|array<array-key, mixed>|null  $body
      * @return array{
@@ -128,18 +344,19 @@ final readonly class DraftOnlyPayloadGuard
         string $uri,
         string|array|null $body = null,
         bool $draftOnly = true,
+        ?string $contentType = null,
     ): array {
-        $result = $this->guard($method, $uri, $body, $draftOnly);
+        $result = $this->guard($method, $uri, $body, $draftOnly, $contentType);
         if (! $result['allowed']) {
             throw new RuntimeException(
                 sprintf(
-                    '%s: outbound request [%s %s] matches forbidden signing/execution endpoint pattern [%s].',
-                    self::ERROR_CODE_SIGNING_FORBIDDEN,
+                    '%s: outbound request [%s %s] blocked by draft-only guard [%s].',
+                    $result['error_code'] ?? self::ERROR_CODE_SIGNING_FORBIDDEN,
                     strtoupper(trim($method)),
                     $uri,
                     $result['matched_pattern'] ?? 'unknown',
                 ),
-                self::HTTP_STATUS_FORBIDDEN,
+                $result['status'],
             );
         }
 
@@ -414,6 +631,37 @@ final readonly class DraftOnlyPayloadGuard
         $lower = strtolower($fieldName);
         foreach (self::STRIPPED_CRYPTO_FIELDS as $forbidden) {
             if ($lower === strtolower($forbidden)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function isJsonContentType(string $contentType): bool
+    {
+        $mediaType = strtolower(trim(explode(';', $contentType, 2)[0]));
+
+        return $mediaType === 'application/json'
+            || $mediaType === 'text/json'
+            || str_ends_with($mediaType, '+json');
+    }
+
+    private static function looksLikeJson(string $body): bool
+    {
+        $trimmed = ltrim($body);
+        if ($trimmed === '') {
+            return false;
+        }
+
+        return $trimmed[0] === '{' || $trimmed[0] === '[';
+    }
+
+    private function containsForbiddenNonJsonField(string $body): bool
+    {
+        $lower = strtolower($body);
+        foreach (self::STRIPPED_CRYPTO_FIELDS as $field) {
+            if (str_contains($lower, strtolower($field))) {
                 return true;
             }
         }

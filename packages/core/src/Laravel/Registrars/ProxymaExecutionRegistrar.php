@@ -41,14 +41,12 @@ use Proxyma\Contracts\Security\TlsTrustPolicy;
 use Proxyma\Domain\Outcomes\RetryAfterParser;
 use Proxyma\Domain\Outcomes\TechnicalOutcomeClassifier;
 use Proxyma\Domain\Panels\ExtensionKind;
-use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
 use Proxyma\Infrastructure\Database\CandidateSnapshotQuery;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Http\TlsTrust;
 use Proxyma\Infrastructure\Telemetry\OperationsTelemetry;
-use Proxyma\Tls\GostMtlsProfileRegistry;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -93,20 +91,6 @@ final class ProxymaExecutionRegistrar implements PackageRegistrar
                 $options->tls->proxyBundles,
                 $options->tls->originClientCerts,
                 $options->tls->proxyClientCerts,
-            );
-        });
-        $app->bindIf(DraftOnlyPayloadGuard::class, static fn (): DraftOnlyPayloadGuard => new DraftOnlyPayloadGuard);
-        $app->bindIf(PhysicalHttpTransport::class, static function (Application $app): PhysicalHttpTransport {
-            $options = $app->make(ProxymaOptions::class);
-
-            return new PhysicalHttpTransport(
-                scope: $app->make(ConnectionScope::class),
-                sealer: $app->make(WireSealer::class),
-                draftOnlyGuard: $app->make(DraftOnlyPayloadGuard::class),
-                draftOnlyProfiles: $options->egress->draftOnlyProfiles,
-                gostProfiles: $app->bound(GostMtlsProfileRegistry::class)
-                    ? $app->make(GostMtlsProfileRegistry::class)
-                    : null,
             );
         });
         $app->bindIf(PhysicalTransport::class, PhysicalHttpTransport::class);

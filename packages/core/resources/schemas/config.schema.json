@@ -21,18 +21,6 @@
                         "null"
                     ]
                 },
-                "egress": {
-                    "type": "object",
-                    "properties": {
-                        "draft_only_profiles": {
-                            "type": [
-                                "array",
-                                "object"
-                            ]
-                        }
-                    },
-                    "additionalProperties": false
-                },
                 "extensions": {
                     "type": "object",
                     "properties": {
