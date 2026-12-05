@@ -38,7 +38,7 @@ final readonly class WireSealer
         $digest = $this->digest($request, $headers, $route, $destination, $tls, $credential, $proxyTls, $proxy);
         $wire = new WireRequest($request->operationId, $request->physicalAttemptId, $request->targetId, $request->policyRevision,
             $request->method, $request->url, $request->timeouts, $request->deadlineAt, $headers, $request->body,
-            $request->idempotency, $request->purpose, $digest, $request->trafficClass, $request->responseProfile);
+            $request->idempotency, $request->purpose, $digest, $request->trafficClass, $request->responseProfile, $request->draftOnly);
 
         return new SealedWire($wire, $route, $destination, $tls, $credential, $proxyTls, $proxy);
     }
@@ -128,6 +128,7 @@ final readonly class WireSealer
                     $request->responseProfile->maxTextBytes,
                     $request->responseProfile->charsetDefault,
                 ],
+                $request->draftOnly,
             ],
             $route->tenantKey->value, $route->id->value, $route->revision, $route->kind->value, $route->endpointId?->value,
             $route->endpointRevision, $route->credentialVersion, $route->egress->key,

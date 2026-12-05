@@ -5,15 +5,15 @@ declare(strict_types=1);
 namespace Proxyma\Tls;
 
 use InvalidArgumentException;
-use Packman\Attributes\Internal;
+use Packman\Attributes\Api;
 use RuntimeException;
 
 /**
  * Configuration registry for client GOST TLS 1.3 / TLS 1.2 mTLS profiles
  * (`GOST2012-GOST8912-GOST8912` and `TLS_GOSTR341112_256_*`) with strict
- * certificate isolation per `(tenantId, gatewayId)`.
+ * certificate isolation per `(tenantId, gatewayId)` and optional `draft_only` binding.
  */
-#[Internal]
+#[Api(since: '1.0')]
 final class GostMtlsProfileRegistry
 {
     public const string TLS_1_2 = 'TLSv1.2';
@@ -47,7 +47,8 @@ final class GostMtlsProfileRegistry
      *     ca_bundle_ref: string,
      *     verify_peer: true,
      *     verify_peer_name: true,
-     *     engine: string
+     *     engine: string,
+     *     draft_only: bool
      * }>
      */
     private array $profiles = [];
@@ -70,6 +71,7 @@ final class GostMtlsProfileRegistry
             self::CIPHER_GOST_2012_MAGMA,
         ],
         string $engine = 'gost',
+        bool $draftOnly = false,
     ): void {
         $tenantId = self::requireIdentifier($tenantId, 'tenant_id');
         $gatewayId = self::requireIdentifier($gatewayId, 'gateway_id');
@@ -107,6 +109,7 @@ final class GostMtlsProfileRegistry
             'verify_peer' => true,
             'verify_peer_name' => true,
             'engine' => $engine,
+            'draft_only' => $draftOnly,
         ];
     }
 
@@ -124,7 +127,8 @@ final class GostMtlsProfileRegistry
      *     ca_bundle_ref: string,
      *     verify_peer: true,
      *     verify_peer_name: true,
-     *     engine: string
+     *     engine: string,
+     *     draft_only: bool
      * }
      */
     public function resolveForTenant(string $tenantId, string $gatewayId): array
@@ -148,6 +152,13 @@ final class GostMtlsProfileRegistry
         return isset($this->profiles[self::compositeKey(trim($tenantId), trim($gatewayId))]);
     }
 
+    public function isDraftOnly(string $tenantId, string $gatewayId): bool
+    {
+        $profile = $this->profiles[self::compositeKey(trim($tenantId), trim($gatewayId))] ?? null;
+
+        return $profile !== null && $profile['draft_only'];
+    }
+
     /**
      * Build sanitized OpenSSL / cURL transport context options for a tenant gateway.
      *
@@ -159,7 +170,8 @@ final class GostMtlsProfileRegistry
      *     ca_bundle_ref: string,
      *     verify_peer: true,
      *     verify_peer_name: true,
-     *     openssl_engine: string
+     *     openssl_engine: string,
+     *     draft_only: bool
      * }
      */
     public function transportOptions(string $tenantId, string $gatewayId): array
@@ -175,6 +187,7 @@ final class GostMtlsProfileRegistry
             'verify_peer' => true,
             'verify_peer_name' => true,
             'openssl_engine' => $profile['engine'],
+            'draft_only' => $profile['draft_only'],
         ];
     }
 

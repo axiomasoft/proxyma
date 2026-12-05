@@ -96,6 +96,11 @@ return [
         'proxy_client_certs' => [],
     ],
 
+    // Outbound egress guard bindings (profile, route, egress, or origin host keys enforced in draft_only mode).
+    'egress' => [
+        'draft_only_profiles' => [],
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Registered Extension Contracts

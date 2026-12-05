@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Proxyma\Egress\Guards;
 
 use InvalidArgumentException;
-use Packman\Attributes\Internal;
+use Packman\Attributes\Api;
 use RuntimeException;
 
 /**
@@ -17,9 +17,10 @@ use RuntimeException;
  *    and error code `PXM_SIGNING_FORBIDDEN`.
  * 2. Recursively strips cryptographic signature and OTP container fields (`digestSignatures`,
  *    `cmsSignature`, `detachedSignature`, `otpCode` and snake_case equivalents) from outbound
- *    JSON draft request bodies (`for-sign`, `payment-drafts`, etc.).
+ *    JSON draft request bodies (`for-sign`, `payment-drafts`, etc.) without mutating clean
+ *    payloads, empty JSON objects (`{}`), or arbitrary-precision JSON numbers.
  */
-#[Internal]
+#[Api(since: '1.0')]
 final readonly class DraftOnlyPayloadGuard
 {
     public const int HTTP_STATUS_FORBIDDEN = 403;
@@ -98,12 +99,8 @@ final readonly class DraftOnlyPayloadGuard
 
         if (is_array($body)) {
             $sanitizedBody = $this->stripRecursive($body, '', $stripped);
-        } elseif (is_string($body) && trim($body) !== '') {
-            $decoded = json_decode($body, true);
-            if (is_array($decoded)) {
-                $cleanDecoded = $this->stripRecursive($decoded, '', $stripped);
-                $sanitizedBody = json_encode($cleanDecoded, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-            }
+        } elseif (is_string($body) && trim($body) !== '' && json_validate($body)) {
+            $sanitizedBody = $this->stripJsonString($body, $stripped);
         }
 
         return [
@@ -171,6 +168,213 @@ final readonly class DraftOnlyPayloadGuard
         }
 
         return null;
+    }
+
+    /**
+     * Span-preserving RFC 8259 JSON rewriter.
+     *
+     * When no forbidden keys are encountered anywhere in the document, returns `$json`
+     * byte-for-byte untouched. When forbidden keys are stripped, preserves empty JSON objects
+     * (`{}`), empty arrays (`[]`), exact number lexemes (including >53-bit / >64-bit integers),
+     * and untouched sub-structures verbatim.
+     *
+     * @param  list<string>  $stripped
+     */
+    private function stripJsonString(string $json, array &$stripped): string
+    {
+        $length = strlen($json);
+        $pos = 0;
+        $this->skipWhitespace($json, $pos, $length);
+        [$rebuilt, $changed] = $this->rewriteJsonValue($json, $pos, $length, '', $stripped);
+
+        if (! $changed) {
+            return $json;
+        }
+
+        return $rebuilt;
+    }
+
+    /**
+     * @param  list<string>  $stripped
+     * @return array{0: string, 1: bool}
+     */
+    private function rewriteJsonValue(string $json, int &$pos, int $length, string $prefix, array &$stripped): array
+    {
+        $this->skipWhitespace($json, $pos, $length);
+        $char = $json[$pos];
+
+        if ($char === '{') {
+            return $this->rewriteJsonObject($json, $pos, $length, $prefix, $stripped);
+        }
+
+        if ($char === '[') {
+            return $this->rewriteJsonArray($json, $pos, $length, $prefix, $stripped);
+        }
+
+        $start = $pos;
+        if ($char === '"') {
+            $this->scanJsonString($json, $pos, $length);
+        } else {
+            $this->scanJsonPrimitive($json, $pos, $length);
+        }
+
+        return [substr($json, $start, $pos - $start), false];
+    }
+
+    /**
+     * @param  list<string>  $stripped
+     * @return array{0: string, 1: bool}
+     */
+    private function rewriteJsonObject(string $json, int &$pos, int $length, string $prefix, array &$stripped): array
+    {
+        $start = $pos;
+        $pos++; // skip '{'
+        $this->skipWhitespace($json, $pos, $length);
+
+        if ($pos < $length && $json[$pos] === '}') {
+            $pos++;
+
+            return [substr($json, $start, $pos - $start), false];
+        }
+
+        $members = [];
+        $changed = false;
+
+        while ($pos < $length) {
+            $this->skipWhitespace($json, $pos, $length);
+            $keyStart = $pos;
+            $this->scanJsonString($json, $pos, $length);
+            $rawKey = substr($json, $keyStart, $pos - $keyStart);
+
+            /** @var string $decodedKey */
+            $decodedKey = json_decode($rawKey, false, 2, JSON_THROW_ON_ERROR);
+            $memberPath = $prefix === '' ? $decodedKey : $prefix.'.'.$decodedKey;
+
+            $this->skipWhitespace($json, $pos, $length);
+            $pos++; // skip ':'
+
+            if ($this->isForbiddenField($decodedKey)) {
+                $this->skipWhitespace($json, $pos, $length);
+                $ignored = [];
+                $this->rewriteJsonValue($json, $pos, $length, $memberPath, $ignored);
+                $stripped[] = $memberPath;
+                $changed = true;
+            } else {
+                [$valueRaw, $valueChanged] = $this->rewriteJsonValue($json, $pos, $length, $memberPath, $stripped);
+                if ($valueChanged) {
+                    $changed = true;
+                }
+                $members[] = $rawKey.':'.$valueRaw;
+            }
+
+            $this->skipWhitespace($json, $pos, $length);
+            if ($pos < $length && $json[$pos] === ',') {
+                $pos++;
+
+                continue;
+            }
+
+            if ($pos < $length && $json[$pos] === '}') {
+                $pos++;
+            }
+            break;
+        }
+
+        if (! $changed) {
+            return [substr($json, $start, $pos - $start), false];
+        }
+
+        return ['{'.implode(',', $members).'}', true];
+    }
+
+    /**
+     * @param  list<string>  $stripped
+     * @return array{0: string, 1: bool}
+     */
+    private function rewriteJsonArray(string $json, int &$pos, int $length, string $prefix, array &$stripped): array
+    {
+        $start = $pos;
+        $pos++; // skip '['
+        $this->skipWhitespace($json, $pos, $length);
+
+        if ($pos < $length && $json[$pos] === ']') {
+            $pos++;
+
+            return [substr($json, $start, $pos - $start), false];
+        }
+
+        $elements = [];
+        $changed = false;
+        $index = 0;
+
+        while ($pos < $length) {
+            $elementPath = $prefix === '' ? (string) $index : $prefix.'.'.$index;
+            [$elementRaw, $elementChanged] = $this->rewriteJsonValue($json, $pos, $length, $elementPath, $stripped);
+            if ($elementChanged) {
+                $changed = true;
+            }
+            $elements[] = $elementRaw;
+            $index++;
+
+            $this->skipWhitespace($json, $pos, $length);
+            if ($pos < $length && $json[$pos] === ',') {
+                $pos++;
+
+                continue;
+            }
+
+            if ($pos < $length && $json[$pos] === ']') {
+                $pos++;
+            }
+            break;
+        }
+
+        if (! $changed) {
+            return [substr($json, $start, $pos - $start), false];
+        }
+
+        return ['['.implode(',', $elements).']', true];
+    }
+
+    private function skipWhitespace(string $json, int &$pos, int $length): void
+    {
+        while ($pos < $length) {
+            $ch = $json[$pos];
+            if ($ch !== ' ' && $ch !== "\t" && $ch !== "\n" && $ch !== "\r") {
+                break;
+            }
+            $pos++;
+        }
+    }
+
+    private function scanJsonString(string $json, int &$pos, int $length): void
+    {
+        $pos++; // skip opening '"'
+        while ($pos < $length) {
+            $ch = $json[$pos];
+            if ($ch === '\\') {
+                $pos += 2;
+
+                continue;
+            }
+            if ($ch === '"') {
+                $pos++;
+
+                return;
+            }
+            $pos++;
+        }
+    }
+
+    private function scanJsonPrimitive(string $json, int &$pos, int $length): void
+    {
+        while ($pos < $length) {
+            $ch = $json[$pos];
+            if ($ch === ',' || $ch === '}' || $ch === ']' || $ch === ' ' || $ch === "\t" || $ch === "\n" || $ch === "\r") {
+                break;
+            }
+            $pos++;
+        }
     }
 
     /**

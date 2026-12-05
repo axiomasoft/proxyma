@@ -365,6 +365,7 @@ final readonly class OutboundExecutor implements OutboundClient
                     purpose: $context->operation->purpose,
                     trafficClass: $request->trafficKey,
                     responseProfile: $request->responseProfile,
+                    draftOnly: $profile->draftOnly,
                 );
 
                 $selectionContext = $physicalRoutes ?? new RouteSelectionContext(
