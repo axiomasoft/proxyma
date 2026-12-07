@@ -4,12 +4,18 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Pages\Health;
 
+use Filament\Actions\Action;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
+use Filament\Tables\Columns\TextColumn;
 use InvalidArgumentException;
 use Livewire\Attributes\Locked;
+use Override;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Authorization\CatalogAccess;
@@ -21,6 +27,8 @@ use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Domain\Policy\SubjectChain;
 use Proxyma\Domain\Policy\SubjectRef;
+use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Contracts\BindingTargetResolver;
 use Proxyma\Filament\Internal\FilamentValue;
 use Proxyma\Filament\Pages\Operations\OperationsPage;
 
@@ -34,8 +42,6 @@ class HealthPage extends OperationsPage
     protected string $view = 'proxyma-filament::filament.pages.health-page';
 
     protected static string $kind = 'health';
-
-    protected static ?string $navigationLabel = 'Здоровье маршрутов';
 
     #[Locked]
     public string $healthScope = 'route_health';
@@ -54,6 +60,24 @@ class HealthPage extends OperationsPage
     /** @var array<string, mixed> */
     public array $probeData = [];
 
+    #[Override]
+    public function getTitle(): string
+    {
+        return __('proxyma-filament::proxyma.pages.health.title');
+    }
+
+    #[Override]
+    public static function getNavigationLabel(): string
+    {
+        return __('proxyma-filament::proxyma.pages.health.navigation');
+    }
+
+    #[Override]
+    public function getSubheading(): ?string
+    {
+        return __('proxyma-filament::proxyma.pages.health.description');
+    }
+
     public function mount(): void
     {
         parent::mount();
@@ -66,6 +90,7 @@ class HealthPage extends OperationsPage
             $this->healthScope = (HealthScope::tryFrom($scope) ?? throw new InvalidArgumentException('Unknown health scope.'))->value;
             $this->operationsPage = 1;
             $this->editing = [];
+            $this->resetTable();
         });
     }
 
@@ -78,23 +103,112 @@ class HealthPage extends OperationsPage
             app(ResetHealth::class)->handle(HealthScope::from(FilamentValue::str($this->editing['scope'] ?? null)), new Uuid($id),
                 app(TenantContextResolver::class)->resolve()->tenant, $this->actor($this->form->getState()));
             $this->edit($id);
+            $this->resetTable();
+            Notification::make()
+                ->title(__('proxyma-filament::proxyma.common.saved'))
+                ->success()
+                ->send();
         });
+    }
+
+    protected function tableColumns(): array
+    {
+        return [
+            TextColumn::make('state')
+                ->label('Состояние')
+                ->badge()
+                ->formatStateUsing(static fn (?string $state): string => self::stateLabel((string) $state))
+                ->color(static fn (?string $state): string => match ($state) {
+                    'closed' => 'success',
+                    'open' => 'danger',
+                    'half_open' => 'warning',
+                    default => 'gray',
+                }),
+            TextColumn::make('reason_code')
+                ->label('Причина блокировки')
+                ->placeholder('нет')
+                ->fontFamily('mono')
+                ->badge()
+                ->color(static fn (?string $state): string => $state !== null ? 'warning' : 'gray'),
+            TextColumn::make('open_until')
+                ->label('Блокировка до (UTC)')
+                ->placeholder('без срока / нет')
+                ->fontFamily('mono')
+                ->size('xs'),
+            TextColumn::make('probe_until')
+                ->label('Проверка до (UTC)')
+                ->placeholder('нет')
+                ->fontFamily('mono')
+                ->size('xs')
+                ->toggleable(isToggledHiddenByDefault: true),
+            TextColumn::make('health_epoch')
+                ->label('Эпоха / ревизия')
+                ->formatStateUsing(static fn (mixed $state, array $record): string => 'e'.$state.' · r'.($record['state_version'] ?? 0))
+                ->color('gray'),
+            TextColumn::make('id')
+                ->label('ID области')
+                ->fontFamily('mono')
+                ->size('xs')
+                ->copyable(),
+        ];
+    }
+
+    #[Override]
+    protected function tableRecordActions(): array
+    {
+        return [
+            Action::make('openScope')
+                ->label(__('proxyma-filament::proxyma.common.open'))
+                ->icon('heroicon-o-arrow-path')
+                ->color('gray')
+                ->action(fn (array $record) => $this->edit((string) $record['id'])),
+        ];
     }
 
     public function probeSelector(Schema $schema): Schema
     {
+        $targetField = app()->bound(BindingTargetResolver::class)
+            ? Select::make('target')
+                ->label('Цель (площадка / домен)')
+                ->searchable()
+                ->options(fn (): array => app(BindingTargetResolver::class)->options())
+                ->getSearchResultsUsing(fn (string $search): array => app(BindingTargetResolver::class)->options($search))
+                ->getOptionLabelUsing(fn (mixed $value): ?string => is_string($value) ? app(BindingTargetResolver::class)->label($value) : null)
+                ->required()
+            : TextInput::make('target')->label('ID цели (UUID)')->required()->uuid();
+
         return $schema->components([
-            TextInput::make('profile')->label('Profile UUID')->required()->uuid(),
-            TextInput::make('route')->label('Route UUID')->required()->uuid(),
-            TextInput::make('target')->label('Target UUID')->required()->uuid(),
-            TextInput::make('subject_type')->label('Тип субъекта')->default('operator')->required()->regex('/^[a-z][a-z0-9_.:-]{0,63}$/D'),
-            TextInput::make('subject_id')->label('ID субъекта')->default('probe')->required()->maxLength(255),
+            Grid::make(['default' => 1, 'md' => 3])->schema([
+                Select::make('profile')
+                    ->label('Профиль маршрутов')
+                    ->searchable()
+                    ->options(fn (): array => app(CatalogBrowser::class)->options('profile'))
+                    ->getSearchResultsUsing(fn (string $search): array => app(CatalogBrowser::class)->options('profile', $search))
+                    ->required(),
+                Select::make('route')
+                    ->label('Маршрут')
+                    ->searchable()
+                    ->options(fn (): array => app(CatalogBrowser::class)->options('route'))
+                    ->getSearchResultsUsing(fn (string $search): array => app(CatalogBrowser::class)->options('route', $search))
+                    ->required(),
+                $targetField,
+            ]),
+            Grid::make(['default' => 1, 'md' => 2])->schema([
+                TextInput::make('subject_type')->label('Тип субъекта')->default('operator')->required()->regex('/^[a-z][a-z0-9_.:-]{0,63}$/D'),
+                TextInput::make('subject_id')->label('ID субъекта')->default('probe')->required()->maxLength(255),
+            ]),
         ])->statePath('probeSelection');
     }
 
     public function probeForm(Schema $schema): Schema
     {
-        return $schema->components([Textarea::make('reason')->label('Причина probe')->required()->maxLength(512)])->statePath('probeData');
+        return $schema->components([
+            Textarea::make('reason')
+                ->label('Причина проверки')
+                ->rows(2)
+                ->required()
+                ->maxLength(512),
+        ])->statePath('probeData');
     }
 
     public function previewProbe(): void
@@ -155,11 +269,20 @@ class HealthPage extends OperationsPage
                 $epochs,
                 new CatalogMutationActor($context->actor, FilamentValue::str($state['reason'] ?? null), FilamentValue::int($versions['policy'] ?? null), FilamentValue::str($review['key'] ?? null)),
             );
+            $this->resetTable();
         });
     }
 
     protected function selectedHealthScope(): HealthScope
     {
         return HealthScope::from($this->healthScope);
+    }
+
+    private static function stateLabel(string $state): string
+    {
+        $key = 'proxyma-filament::proxyma.health_states.'.$state;
+        $translated = __($key);
+
+        return $translated !== $key ? $translated : $state;
     }
 }

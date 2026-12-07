@@ -18,6 +18,7 @@ use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\Internal\FilamentValue;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
@@ -34,8 +35,8 @@ class CatalogBrowser
         $this->access->authorize($this->tenants->resolve()->tenant, "catalog.{$kind}.list", new Uuid(self::CollectionId));
     }
 
-    /** @return Paginator<int, array{id: string, label: string, revision: int}> */
-    public function page(string $kind, int $page = 1, string $search = '', bool $selectable = false): Paginator
+    /** @return Paginator<int, array<string, mixed>> */
+    public function page(string $kind, int $page = 1, string $search = '', bool $selectable = false, int $perPage = 25): Paginator
     {
         $this->authorize($kind);
         [$table, $column] = match ($kind) {
@@ -56,11 +57,13 @@ class CatalogBrowser
         if ($search !== '') {
             $query->where($column, 'like', '%'.substr($search, 0, 128).'%');
         }
-        $paginator = $query->orderBy('id')->simplePaginate(25, ['id'], 'catalogPage', max(1, min(100000, $page)));
+        $perPage = max(1, min(100, $perPage));
+        $paginator = $query->orderBy('id')->simplePaginate($perPage, ['id'], 'catalogPage', max(1, min(100000, $page)));
         if (! $paginator instanceof Paginator) {
             throw new LogicException('Expected Paginator instance.');
         }
         $records = [];
+        $endpointCache = [];
         foreach ($paginator->items() as $row) {
             if (! is_object($row)) {
                 continue;
@@ -86,10 +89,58 @@ class CatalogBrowser
                 $value instanceof Route => $value->routeKey.($value->kind->value === 'direct' ? ' — прямой' : ''),
                 $value instanceof RouteProfile => $value->profileKey.($value->isEmpty() ? ' — отправка запрещена' : ''),
             };
-            $records[] = ['id' => $id->value, 'label' => $label, 'revision' => $value->revision];
+            $item = ['id' => $id->value, 'label' => $label, 'revision' => $value->revision];
+            if ($value instanceof Endpoint) {
+                $item += [
+                    'protocol' => $value->protocol->value,
+                    'host' => $value->host,
+                    'port' => $value->port,
+                    'has_credentials' => $value->credential !== null,
+                    'credential_version' => $value->credential?->version,
+                ];
+            } elseif ($value instanceof Route) {
+                $endpointLabel = null;
+                if ($value->endpointId !== null) {
+                    $epId = $value->endpointId->value;
+                    if (! array_key_exists($epId, $endpointCache)) {
+                        $endpointCache[$epId] = $this->optionLabel('endpoint', $epId);
+                    }
+                    $endpointLabel = $endpointCache[$epId];
+                }
+                $item += [
+                    'route_key' => $value->routeKey,
+                    'kind' => $value->kind->value,
+                    'endpoint_id' => $value->endpointId?->value,
+                    'endpoint_label' => $endpointLabel,
+                    'enabled' => $value->enabled,
+                    'egress_key' => $value->egress->key,
+                    'conservative_pool' => $value->egress->conservativePoolFallback,
+                    'independence_group' => $value->independenceGroup,
+                ];
+            } else {
+                $item += [
+                    'profile_key' => $value->profileKey,
+                    'strategy_key' => $value->strategyKey,
+                    'member_count' => count($value->memberRouteIds),
+                    'is_empty' => $value->isEmpty(),
+                ];
+            }
+            $records[] = $item;
         }
 
-        /** @var Paginator<int, array{id: string, label: string, revision: int}> $typedPaginator */
+        if ($records !== [] && app()->bound(CatalogExtension::class)) {
+            $ids = array_values(array_map(static fn (array $r): string => (string) $r['id'], $records));
+            $extras = app(CatalogExtension::class)->extraRowData($kind, $ids);
+            foreach ($records as &$item) {
+                $extra = $extras[(string) $item['id']] ?? null;
+                if (is_array($extra)) {
+                    $item = array_merge($item, $extra);
+                }
+            }
+            unset($item);
+        }
+
+        /** @var Paginator<int, array<string, mixed>> $typedPaginator */
         $typedPaginator = $paginator->setCollection(collect($records));
 
         return $typedPaginator;

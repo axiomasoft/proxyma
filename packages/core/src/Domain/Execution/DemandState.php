@@ -38,15 +38,4 @@ enum DemandState: string
     {
         return in_array($this, [self::Completed, self::Cancelled, self::Expired], true);
     }
-
-    public static function fromLegacyState(string $legacyState, bool $permitCompleted = false): self
-    {
-        return match ($legacyState) {
-            'queued' => self::Active,
-            'granted' => $permitCompleted ? self::Completed : self::Admitted,
-            'cancelled' => self::Cancelled,
-            'expired' => self::Expired,
-            default => throw new InvalidArgumentException("Unsupported legacy demand state '{$legacyState}'."),
-        };
-    }
 }

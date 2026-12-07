@@ -1,0 +1,157 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    'navigation' => [
+        'catalog_group' => 'Proxy',
+        'operations_group' => 'Proxy · Diagnostics',
+    ],
+
+    'pages' => [
+        'endpoints' => [
+            'title' => 'Proxy Endpoints',
+            'navigation' => 'Endpoints',
+            'description' => 'Physical proxy servers (protocol, host, port, and credentials). Endpoints are attached to routes.',
+            'create_action' => 'Add endpoint',
+            'edit_heading' => 'Edit endpoint',
+            'create_heading' => 'New proxy endpoint',
+            'credentials_heading' => 'Authentication credentials',
+            'credentials_hint' => 'Credentials are write-only. Blank input or a mask does not modify the stored secret.',
+            'rotate_button' => 'Rotate credentials',
+            'retire_action' => 'Retire',
+            'retire_heading' => 'Retire this endpoint?',
+            'retire_description' => 'The endpoint will be removed from the active catalog and cannot be used by new routes. This action cannot be undone.',
+            'empty' => 'No proxy endpoints configured yet.',
+        ],
+        'routes' => [
+            'title' => 'Routes',
+            'navigation' => 'Routes',
+            'description' => 'Outbound routing rules: via a specific proxy endpoint or direct. Routes are grouped into profiles.',
+            'create_action' => 'Add route',
+            'edit_heading' => 'Edit route',
+            'create_heading' => 'New route',
+            'empty' => 'No routes configured yet.',
+        ],
+        'profiles' => [
+            'title' => 'Route Profiles',
+            'navigation' => 'Route Profiles',
+            'description' => 'Route pools with a selection strategy assigned to workloads. An empty profile denies all outbound traffic.',
+            'create_action' => 'Add profile',
+            'edit_heading' => 'Edit profile',
+            'create_heading' => 'New route profile',
+            'empty' => 'No route profiles configured yet.',
+        ],
+        'bindings' => [
+            'title' => 'Policy Settings',
+            'navigation' => 'Policy Settings',
+            'description' => 'Override proxy settings and constraints for a specific panel, subject, and target.',
+            'selector_heading' => 'Policy context',
+            'selector_description' => 'Choose a panel, slot, subject, and target to inspect or edit overrides.',
+            'load_button' => 'Load settings',
+        ],
+        'policy_inspector' => [
+            'title' => 'Effective Policy',
+            'navigation' => 'Effective Policy',
+            'description' => 'Read-only view showing resolved setting values, their source, and applied hard bounds.',
+        ],
+        'budgets' => [
+            'title' => 'Budgets & Quotas',
+            'navigation' => 'Budgets & Quotas',
+            'description' => 'Advisory snapshot of GCRA rate limits, inflight leases, and fixed UTC calendar quotas.',
+            'empty' => 'No budgets available. An empty list does not grant send authority.',
+            'edit_heading' => 'Configure UTC quotas',
+            'update_button' => 'Update quota',
+        ],
+        'health' => [
+            'title' => 'Health & Holds',
+            'navigation' => 'Health & Holds',
+            'description' => 'Independent holds per profile, route, route/target pair, and target. Resetting returns unknown and does not clear quota cooldowns.',
+            'empty' => 'No health scopes available. Missing state denies outbound requests.',
+            'reset_heading' => 'Reset hold',
+            'reset_button' => 'Reset to unknown',
+            'probe_heading' => 'Manual health probe',
+            'probe_description' => 'Executes a single HEAD request without retries using standard budgets.',
+            'probe_preview_button' => 'Review probe scopes',
+            'probe_execute_button' => 'Run probe',
+        ],
+        'attempts' => [
+            'title' => 'Attempts',
+            'navigation' => 'Attempts',
+            'description' => 'Outbound attempt diagnostics. Unknown after authorization means traffic may have been sent; blind retry is disabled.',
+            'empty' => 'No attempts available.',
+            'details_heading' => 'Attempt diagnostics',
+            'privacy_note' => 'URLs, headers, bodies, owner tokens, and secret references are redacted.',
+        ],
+        'audit' => [
+            'title' => 'Audit Log',
+            'navigation' => 'Audit Log',
+            'description' => 'Mutation audit trail. Actors and reasons are shown as SHA-256 fingerprints; secrets are never exported.',
+            'empty' => 'No audit events available.',
+        ],
+    ],
+
+    'common' => [
+        'save' => 'Save',
+        'cancel' => 'Cancel',
+        'edit' => 'Edit',
+        'open' => 'Open',
+        'details' => 'Details',
+        'revision' => 'Revision',
+        'reason' => 'Change reason',
+        'reason_placeholder' => 'Briefly explain why this change is being made (recorded in audit)',
+        'conflict' => 'Data was modified by another operator. Reload the record.',
+        'command_conflict' => 'Command rejected: state, scope, or revision changed. Reload the data.',
+        'saved' => 'Changes saved',
+        'retired' => 'Record retired',
+        'rotated' => 'Credentials rotated',
+    ],
+
+    'health_scopes' => [
+        'profile_health' => 'Profiles',
+        'route_health' => 'Routes',
+        'route_target_health' => 'Route × target',
+        'target_health' => 'Targets',
+    ],
+
+    'health_states' => [
+        'closed' => 'Healthy',
+        'open' => 'On hold',
+        'half_open' => 'Probing',
+        'unknown' => 'Unknown',
+    ],
+
+    'budget_scopes' => [
+        'system' => 'System',
+        'tenant' => 'Tenant',
+        'panel' => 'Panel',
+        'entity' => 'Entity',
+        'operation' => 'Operation',
+        'origin' => 'Origin',
+        'route' => 'Route',
+        'route-origin' => 'Route × origin',
+        'egress-origin' => 'Egress × origin',
+        'traffic' => 'Traffic share',
+        'probe' => 'Probe',
+        'custom' => 'Custom',
+    ],
+
+    'attempt_statuses' => [
+        'authorized' => 'Authorized',
+        'delivered' => 'Delivered',
+        'failed' => 'Transport failure',
+        'unknown_after_authorization' => 'Unknown after authorization',
+        'cancelled' => 'Cancelled',
+    ],
+
+    'settings' => [
+        'timeout.connect_ms' => ['label' => 'Connect timeout (ms)', 'help' => 'Maximum TCP/TLS handshake time.'],
+        'timeout.read_ms' => ['label' => 'Read timeout (ms)', 'help' => 'Maximum time waiting for a response.'],
+        'timeout.total_ms' => ['label' => 'Total timeout (ms)', 'help' => 'Total deadline for a single attempt.'],
+        'route.allow_direct' => ['label' => 'Allow direct egress', 'help' => 'Permits direct (non-proxy) routes from the profile.'],
+        'route.strategy' => ['label' => 'Route selection strategy', 'help' => 'Algorithm used to select a route from the profile.'],
+        'routes.denied' => ['label' => 'Denied routes', 'help' => 'Route keys excluded for this scope.'],
+        'retry.delays_ms' => ['label' => 'Retry delays (ms)', 'help' => 'Backoff delays between retryable attempts.'],
+        'destinations.allowed' => ['label' => 'Allowed destinations', 'help' => 'Allowed destination identifiers for this scope.'],
+    ],
+];

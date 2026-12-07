@@ -6,12 +6,12 @@ use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Execution\ResolvedSecret;
 use Proxyma\Infrastructure\Security\SecretRedactor;
 
-it('redacts userinfo and query strings for every scheme', function (): void {
+it('redacts userinfo, http query strings, and telegram bot tokens', function (): void {
     $secret = new ResolvedSecret(new CredentialRef('opaque'), 'canary-user', 'canary-password');
     $redactor = new SecretRedactor([$secret]);
-    $safe = $redactor->context('ssh://other-user:other-secret@example.test/path?x=other-canary');
+    $safe = $redactor->context('https://other-user:other-secret@example.test/bot123456:ABC_def-789/getMe?x=other-canary');
 
-    expect($safe)->toBe('ssh://[redacted]@example.test/path?[redacted]')
+    expect($safe)->toBe('https://[redacted]@example.test/bot[redacted]/getMe?[redacted]')
         ->and($redactor->context('https://canary-user:canary-password@example.test/a'))->not->toContain('canary-user', 'canary-password');
 });
 

@@ -87,8 +87,7 @@ final readonly class WireRequest implements JsonSerializable
             'traffic_class' => $trafficClass,
             'response_profile' => [$responseProfile->kind, $responseProfile->maxWireBytes, $responseProfile->maxEntityBytes,
                 $responseProfile->maxTextBytes, $responseProfile->charsetDefault],
-            'draft_only' => $draftOnly,
-            'profile_key' => $profileKey,
+            ...($draftOnly || $profileKey !== null ? ['draft_only' => $draftOnly, 'profile_key' => $profileKey] : []),
         ], JSON_THROW_ON_ERROR));
     }
 

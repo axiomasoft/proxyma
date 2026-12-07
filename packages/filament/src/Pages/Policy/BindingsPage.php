@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Pages\Policy;
 
+use BackedEnum;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Panel;
+use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
 use Livewire\Attributes\Locked;
+use Override;
 use Packman\Attributes\Api;
 use Packman\Attributes\Internal;
 use Packman\Filament\Concerns\Authorization\AuthorizesPage;
@@ -23,8 +28,11 @@ use Proxyma\Domain\Policy\PolicyScope;
 use Proxyma\Domain\Policy\SubjectRef;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Filament\BindingEditor;
+use Proxyma\Filament\Contracts\BindingTargetResolver;
 use Proxyma\Filament\Internal\FilamentValue;
+use Proxyma\Filament\ProxymaPlugin;
 use Proxyma\Filament\Schemas\ProxymaSettingsSection;
+use Throwable;
 use UnitEnum;
 
 /**
@@ -38,10 +46,6 @@ class BindingsPage extends Page
 
     protected string $view = 'proxyma-filament::bindings';
 
-    protected static string|UnitEnum|null $navigationGroup = 'Proxyma';
-
-    protected static ?string $navigationLabel = 'Настройки панелей';
-
     protected static bool $readOnly = false;
 
     /** @var array<string, mixed> */
@@ -53,6 +57,67 @@ class BindingsPage extends Page
     /** @var array<string, mixed> */
     #[Locked]
     public array $editing = [];
+
+    #[Override]
+    public static function getSlug(?Panel $panel = null): string
+    {
+        $segment = static::$readOnly ? 'policy-inspector' : 'bindings';
+        $prefix = 'proxyma';
+        try {
+            $prefix = $panel !== null
+                ? ProxymaPlugin::current($panel)->getSlugPrefix()
+                : ProxymaPlugin::get()->getSlugPrefix();
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return $prefix !== '' ? "{$prefix}/{$segment}" : $segment;
+    }
+
+    #[Override]
+    public function getTitle(): string
+    {
+        return __('proxyma-filament::proxyma.pages.bindings.title');
+    }
+
+    #[Override]
+    public static function getNavigationLabel(): string
+    {
+        return __('proxyma-filament::proxyma.pages.bindings.navigation');
+    }
+
+    #[Override]
+    public function getSubheading(): ?string
+    {
+        return __('proxyma-filament::proxyma.pages.bindings.description');
+    }
+
+    #[Override]
+    public static function getNavigationGroup(): string|UnitEnum|null
+    {
+        try {
+            $group = ProxymaPlugin::get()->getNavigationGroup();
+            if ($group !== null) {
+                return $group;
+            }
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return __('proxyma-filament::proxyma.navigation.catalog_group');
+    }
+
+    #[Override]
+    public static function getNavigationIcon(): string|BackedEnum|null
+    {
+        return 'heroicon-o-adjustments-horizontal';
+    }
+
+    #[Override]
+    public static function getNavigationSort(): ?int
+    {
+        return 40;
+    }
 
     #[Internal]
     public static function allowsDomainAccess(): bool
@@ -76,23 +141,60 @@ class BindingsPage extends Page
     public function selector(Schema $schema): Schema
     {
         $definitions = app(DefinitionRegistry::class);
-
         $panelKeys = array_keys($definitions->panels());
 
-        return $schema->components([
-            Select::make('panel')->label('Панель')->options(array_combine($panelKeys, $panelKeys))->required()->live(),
-            Select::make('slot')->label('Slot')->options(function (Get $get) use ($definitions): array {
-                $panelKey = FilamentValue::nullableStr($get('panel'));
-                if ($panelKey === null || ! isset($definitions->panels()[$panelKey])) {
-                    return [];
-                }
-                $slots = array_keys($definitions->panel($panelKey)->slots);
+        $targetField = app()->bound(BindingTargetResolver::class)
+            ? Select::make('target')
+                ->label('Цель (площадка / домен)')
+                ->searchable()
+                ->options(fn (): array => app(BindingTargetResolver::class)->options())
+                ->getSearchResultsUsing(fn (string $search): array => app(BindingTargetResolver::class)->options($search))
+                ->getOptionLabelUsing(fn (mixed $value): ?string => is_string($value) ? app(BindingTargetResolver::class)->label($value) : null)
+                ->required()
+                ->helperText('Выберите зарегистрированную цель из каталога проекта.')
+            : TextInput::make('target')
+                ->label('Идентификатор цели (UUID)')
+                ->placeholder('00000000-0000-4000-8000-000000000000')
+                ->required()
+                ->uuid()
+                ->helperText('UUID цели из каталога targets.');
 
-                return array_combine($slots, $slots);
-            })->required(),
-            TextInput::make('type')->label('Тип субъекта')->required()->regex('/^[a-z][a-z0-9_.:-]{0,63}$/D'),
-            TextInput::make('id')->label('ID субъекта')->required()->maxLength(255)->regex('/^[^\x00-\x20\x7f]+$/D'),
-            TextInput::make('target')->label('Target UUID')->required()->uuid(),
+        return $schema->components([
+            Grid::make(['default' => 1, 'md' => 2])->schema([
+                Select::make('panel')
+                    ->label('Панель')
+                    ->options(array_combine($panelKeys, $panelKeys))
+                    ->required()
+                    ->live()
+                    ->helperText('Раздел приложения, для которого применяются настройки.'),
+                Select::make('slot')
+                    ->label('Слот')
+                    ->options(function (Get $get) use ($definitions): array {
+                        $panelKey = FilamentValue::nullableStr($get('panel'));
+                        if ($panelKey === null || ! isset($definitions->panels()[$panelKey])) {
+                            return [];
+                        }
+                        $slots = array_keys($definitions->panel($panelKey)->slots);
+
+                        return array_combine($slots, $slots);
+                    })
+                    ->required()
+                    ->helperText('Точка подключения политики внутри выбранной панели.'),
+            ]),
+            Grid::make(['default' => 1, 'md' => 3])->schema([
+                TextInput::make('type')
+                    ->label('Тип субъекта')
+                    ->placeholder('например: source или provider')
+                    ->required()
+                    ->regex('/^[a-z][a-z0-9_.:-]{0,63}$/D'),
+                TextInput::make('id')
+                    ->label('ID субъекта')
+                    ->placeholder('например: 42 или default')
+                    ->required()
+                    ->maxLength(255)
+                    ->regex('/^[^\x00-\x20\x7f]+$/D'),
+                $targetField,
+            ]),
         ])->statePath('selection');
     }
 
@@ -145,6 +247,10 @@ class BindingsPage extends Page
         try {
             app(BindingEditor::class)->save($this->form->getState());
             $this->loadBinding();
+            Notification::make()
+                ->title(__('proxyma-filament::proxyma.common.saved'))
+                ->success()
+                ->send();
         } catch (AuthorizationDenied) {
             abort(403);
         }

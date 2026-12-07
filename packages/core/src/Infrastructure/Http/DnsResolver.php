@@ -10,11 +10,16 @@ use JsonException;
 use Packman\Attributes\Api;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use RuntimeException;
-use Throwable;
+use Symfony\Component\Process\Exception\ProcessTimedOutException;
+use Symfony\Component\Process\Process;
 
 #[Api(since: '1.0')]
 final readonly class DnsResolver
 {
+    private const float CACHE_TTL_SECONDS = 30.0;
+
+    private const int CACHE_MAX_ENTRIES = 128;
+
     private const int MAX_ADDRESSES = 16;
 
     private const int MAX_OUTPUT_BYTES = 1024;
@@ -36,6 +41,15 @@ final readonly class DnsResolver
         if ($this->fixture !== null) {
             return ($this->fixture)($host, $timeoutMs);
         }
+
+        /** @var array<string, array{addresses: list<string>, expires_at: float}> $cache */
+        static $cache = [];
+        $now = hrtime(true) / 1_000_000_000;
+        $cached = $cache[$host] ?? null;
+        if ($cached !== null && $cached['expires_at'] > $now) {
+            return $cached['addresses'];
+        }
+
         $script = <<<'PHP'
 $records = dns_get_record($argv[1], DNS_A | DNS_AAAA);
 if ($records === false) { exit(1); }
@@ -64,6 +78,17 @@ PHP;
             }
             $addresses[] = $address;
         }
+        if ($addresses === []) {
+            throw new RuntimeException('DNS resolution returned no addresses.');
+        }
+
+        if (count($cache) >= self::CACHE_MAX_ENTRIES) {
+            $cache = array_filter($cache, static fn (array $entry): bool => $entry['expires_at'] > $now);
+            if (count($cache) >= self::CACHE_MAX_ENTRIES) {
+                $cache = [];
+            }
+        }
+        $cache[$host] = ['addresses' => $addresses, 'expires_at' => $now + self::CACHE_TTL_SECONDS];
 
         return $addresses;
     }
@@ -83,45 +108,24 @@ PHP;
 
     private static function runLookup(string $script, string $host, int $timeoutMs): string
     {
-        $null = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-        $deadline = hrtime(true) + $timeoutMs * 1_000_000;
+        $process = new Process(
+            [PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host, (string) self::MAX_ADDRESSES],
+            env: array_fill_keys(array_keys(array_merge(getenv(), $_ENV, $_SERVER)), false),
+        );
+        $process->setTimeout($timeoutMs / 1000);
         try {
-            $process = @proc_open(
-                [PHP_BINARY, '-r', $script, $host, (string) self::MAX_ADDRESSES],
-                [['file', $null, 'r'], ['pipe', 'w'], ['file', $null, 'w']],
-                $pipes,
-                env_vars: [],
-            );
-        } catch (Throwable) {
+            $process->run();
+        } catch (ProcessTimedOutException) {
+            throw new RuntimeException('DNS resolution timed out.');
+        }
+        if (! $process->isSuccessful()) {
             throw new RuntimeException('DNS resolution failed.');
         }
-        if (! is_resource($process)) {
-            throw new RuntimeException('DNS resolution failed.');
+        $output = $process->getOutput();
+        if (strlen($output) > self::MAX_OUTPUT_BYTES) {
+            throw new RuntimeException('Invalid DNS response.');
         }
 
-        try {
-            // The child bounds its output below the pipe capacity before writing.
-            $status = proc_get_status($process);
-            while ($status['running']) {
-                if (hrtime(true) >= $deadline) {
-                    proc_terminate($process, 9);
-                    throw new RuntimeException('DNS resolution failed.');
-                }
-                usleep(1000);
-                $status = proc_get_status($process);
-            }
-            if ($status['exitcode'] !== 0) {
-                throw new RuntimeException('DNS resolution failed.');
-            }
-            $output = stream_get_contents($pipes[1], self::MAX_OUTPUT_BYTES + 1);
-            if (! is_string($output) || strlen($output) > self::MAX_OUTPUT_BYTES) {
-                throw new RuntimeException('Invalid DNS response.');
-            }
-
-            return $output;
-        } finally {
-            fclose($pipes[1]);
-            proc_close($process);
-        }
+        return $output;
     }
 }

@@ -50,27 +50,4 @@ enum PermitState: string
     {
         return in_array($this, [self::Reserved, self::Authorized], true);
     }
-
-    /**
-     * Maps legacy Agelto permit states ('reserved', 'sent', 'released', 'expired') using actual
-     * durable authorization and receipt facts rather than renaming 'released' blindly to 'completed'.
-     */
-    public static function fromLegacyStatus(string $legacyState, bool $wasAuthorized, ?bool $hasVerifiedReceipt = null): self
-    {
-        return match ($legacyState) {
-            'reserved' => $wasAuthorized
-                ? throw new InvalidArgumentException('Permit with durable authorization cannot remain in reserved state.')
-                : self::Reserved,
-            'sent' => $wasAuthorized
-                ? self::Authorized
-                : throw new InvalidArgumentException('Legacy sent state requires a durable authorization timestamp.'),
-            'released' => ! $wasAuthorized
-                ? self::CancelledBeforeSend
-                : ($hasVerifiedReceipt === true ? self::Completed : self::UnknownAfterAuthorization),
-            'expired' => ! $wasAuthorized
-                ? self::ExpiredBeforeSend
-                : ($hasVerifiedReceipt === true ? self::Completed : self::UnknownAfterAuthorization),
-            default => throw new InvalidArgumentException("Unsupported legacy permit state '{$legacyState}'."),
-        };
-    }
 }

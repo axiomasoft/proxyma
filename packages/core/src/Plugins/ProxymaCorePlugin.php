@@ -46,7 +46,6 @@ use Proxyma\Contracts\Bindings\BindingQueries;
 use Proxyma\Contracts\Bindings\SubjectResolver;
 use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Catalog\RouteAccessChecks;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
@@ -162,7 +161,6 @@ final class ProxymaCorePlugin implements ExtensionPlugin, WithCapabilities, With
         return [
             Authorizer::class => Cardinality::OptionalSingle->value,
             TenantContextResolver::class => Cardinality::OptionalSingle->value,
-            CatalogMutationFence::class => Cardinality::OptionalSingle->value,
             CatalogCommands::class => Cardinality::RequiredSingle->value,
             SharedRouteCommands::class => Cardinality::RequiredSingle->value,
             CatalogQueries::class => Cardinality::RequiredSingle->value,

@@ -19,6 +19,7 @@ final readonly class CatalogAudit
 {
     private const array Fields = [
         'route_health' => ['id', 'tenant_key', 'state', 'health_epoch', 'state_version', 'revision'],
+        'profile_health' => ['id', 'tenant_key', 'state', 'health_epoch', 'state_version', 'revision'],
         'route_target_health' => ['id', 'tenant_key', 'state', 'health_epoch', 'state_version', 'revision'],
         'target_health' => ['id', 'tenant_key', 'state', 'health_epoch', 'state_version', 'revision'],
         'budgets' => ['id', 'tenant_key', 'scope_key', 'emission_interval_us', 'burst', 'max_inflight', 'mandatory', 'revision', 'hour_limit', 'day_limit', 'quota_policy_key', 'traffic_class', 'traffic_parent_id', 'traffic_percent'],

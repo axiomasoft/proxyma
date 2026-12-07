@@ -5,15 +5,20 @@ declare(strict_types=1);
 namespace Proxyma\Application\Catalog;
 
 use Closure;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\Endpoint;
+use Proxyma\Domain\Catalog\Events\EndpointRetired;
+use Proxyma\Domain\Catalog\Events\EndpointUpserted;
+use Proxyma\Domain\Catalog\Events\RouteEnabledChanged;
+use Proxyma\Domain\Catalog\Events\RouteProfileUpserted;
+use Proxyma\Domain\Catalog\Events\RouteUpserted;
 use Proxyma\Domain\Catalog\RetireCatalogEntityCommand;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Catalog\RouteProfile;
@@ -35,7 +40,6 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Health\CredentialHolds;
 use Proxyma\Infrastructure\Http\TransportDoctor;
 use Proxyma\Infrastructure\Security\SharedRouteStorage;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 
 #[Api(since: '1.0')]
@@ -68,6 +72,8 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
     public function upsertEndpoint(UpsertEndpointCommand $command): Endpoint
     {
         TransportDoctor::assertProtocol($command->protocol);
+        $replayed = false;
+        $wasCreated = false;
         $row = $this->mutate('catalog.endpoint.upsert', 'endpoints', $command->endpointId, $command->tenantKey, $command->actor, $command,
             function (?object $previous) use ($command): array {
                 $value = new Endpoint($command->endpointId, $command->tenantKey, $command->protocol, $command->host, $command->port, $command->credential);
@@ -84,18 +90,31 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
 
                 return ['protocol' => $value->protocol->value, 'host' => $value->host, 'port' => $value->port,
                     'credential_ref' => $value->credential?->reference, 'credential_version' => $value->credential?->version];
-            });
+            }, replayed: $replayed, wasCreated: $wasCreated);
 
-        return CatalogRowMapper::endpoint($row);
+        $endpoint = CatalogRowMapper::endpoint($row);
+        if (! $replayed) {
+            self::dispatchEvent(new EndpointUpserted($endpoint, $wasCreated, $command->actor));
+        }
+
+        return $endpoint;
     }
 
     public function retireEndpoint(RetireCatalogEntityCommand $command): Endpoint
     {
-        return CatalogRowMapper::endpoint($this->retire('endpoints', 'catalog.endpoint.retire', $command));
+        $replayed = false;
+        $endpoint = CatalogRowMapper::endpoint($this->retire('endpoints', 'catalog.endpoint.retire', $command, $replayed));
+        if (! $replayed) {
+            self::dispatchEvent(new EndpointRetired($endpoint, $command->actor));
+        }
+
+        return $endpoint;
     }
 
     public function upsertRoute(UpsertRouteCommand $command): Route
     {
+        $replayed = false;
+        $wasCreated = false;
         $row = $this->mutate('catalog.route.upsert', 'routes', $command->routeId, $command->tenantKey, $command->actor, $command,
             function (?object $previous) use ($command): array {
                 $value = new Route($command->routeId, $command->tenantKey, $command->routeKey, $command->kind, $command->endpointId,
@@ -107,36 +126,56 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
                 return ['route_key' => $value->routeKey, 'kind' => $value->kind->value, 'endpoint_id' => $value->endpointId?->value,
                     'enabled' => $value->enabled, 'egress_key' => $value->egress->key, 'conservative_pool' => $value->egress->conservativePoolFallback,
                     'independence_group' => $value->independenceGroup, 'shared_grant' => $value->sharedGrant];
-            }, $command->budgets);
+            }, $command->budgets, replayed: $replayed, wasCreated: $wasCreated);
 
-        return CatalogRowMapper::route($row);
+        $route = CatalogRowMapper::route($row);
+        if (! $replayed) {
+            self::dispatchEvent(new RouteUpserted($route, $wasCreated, $command->actor));
+        }
+
+        return $route;
     }
 
     public function setRouteEnabled(SetRouteEnabledCommand $command): Route
     {
+        $replayed = false;
+        $previousEnabled = false;
         $row = $this->mutate('catalog.route.set-enabled', 'routes', $command->routeId, $command->tenantKey, $command->actor, $command,
-            function (?object $previous) use ($command): array {
+            function (?object $previous) use ($command, &$previousEnabled): array {
                 if ($previous === null) {
                     throw new CatalogNotFound('Route not found in tenant scope.');
                 }
+                $previousEnabled = RowValues::colBool($previous, 'enabled');
                 $previousEndpointId = RowValues::colNullableStr($previous, 'endpoint_id');
                 if ($command->enabled && $previousEndpointId !== null) {
                     $this->requireActive('endpoints', $command->tenantKey, new Uuid($previousEndpointId));
                 }
 
                 return ['enabled' => $command->enabled];
-            });
+            }, replayed: $replayed);
 
-        return CatalogRowMapper::route($row);
+        $route = CatalogRowMapper::route($row);
+        if (! $replayed) {
+            self::dispatchEvent(new RouteEnabledChanged($route, $previousEnabled, $command->actor));
+        }
+
+        return $route;
     }
 
     public function upsertProfile(UpsertRouteProfileCommand $command): RouteProfile
     {
         $profile = new RouteProfile($command->profileId, $command->tenantKey, $command->profileKey, $command->memberRouteIds, $command->strategyKey);
+        $replayed = false;
+        $wasCreated = false;
         $row = $this->mutate('catalog.profile.upsert', 'route_profiles', $command->profileId, $command->tenantKey, $command->actor, $command,
-            fn (?object $previous): array => ['profile_key' => $profile->profileKey, 'strategy_key' => $profile->strategyKey], $command->budgets, $profile->memberRouteIds);
+            fn (?object $previous): array => ['profile_key' => $profile->profileKey, 'strategy_key' => $profile->strategyKey], $command->budgets, $profile->memberRouteIds, $replayed, $wasCreated);
 
-        return CatalogRowMapper::profile($row);
+        $saved = CatalogRowMapper::profile($row);
+        if (! $replayed) {
+            self::dispatchEvent(new RouteProfileUpserted($saved, $wasCreated, $command->actor));
+        }
+
+        return $saved;
     }
 
     public function upsertTarget(UpsertTargetCommand $command): Target
@@ -156,7 +195,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
         return CatalogRowMapper::target($this->retire('targets', 'catalog.target.retire', $command));
     }
 
-    private function retire(string $table, string $ability, RetireCatalogEntityCommand $command): object
+    private function retire(string $table, string $ability, RetireCatalogEntityCommand $command, bool &$replayed = false): object
     {
         return $this->mutate($ability, $table, $command->entityId, $command->tenantKey, $command->actor, $command,
             function (?object $previous): array {
@@ -165,7 +204,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
                 }
 
                 return ['retired_at' => $this->db->raw('clock_timestamp()')];
-            });
+            }, replayed: $replayed);
     }
 
     /**
@@ -173,7 +212,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
      * @param  list<BudgetConstraint>  $budgets
      * @param  list<Uuid>|null  $members
      */
-    private function mutate(string $ability, string $table, Uuid $id, TenantKey $tenant, CatalogMutationActor $actor, object $command, Closure $changes, array $budgets = [], ?array $members = null): object
+    private function mutate(string $ability, string $table, Uuid $id, TenantKey $tenant, CatalogMutationActor $actor, object $command, Closure $changes, array $budgets = [], ?array $members = null, bool &$replayed = false, bool &$wasCreated = false): object
     {
         if ($this->db->transactionLevel() !== 0) {
             throw new CatalogInvalidMutation('Catalog commands own their provisioning transaction; call before execution locks.');
@@ -202,8 +241,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
 
         // Повторяем только SQL; внешние authorizer/secret/network вызовы остаются вне closure.
         try {
-            return $this->db->transaction(function () use ($ability, $table, $id, $tenant, $actor, $expectedRevision, $idempotencyKey, $hash, $changes, $budgets, $members): object {
-                (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($this->db, $actor);
+            return $this->db->transaction(function () use ($ability, $table, $id, $tenant, $actor, $expectedRevision, $idempotencyKey, $hash, $changes, $budgets, $members, &$replayed, &$wasCreated): object {
                 $t = PackageSchema::tables($this->db);
                 $provisioner = new CatalogProvisioner($this->db);
                 $provisioner->lockCatalog($tenant);
@@ -212,6 +250,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
                     if (! hash_equals(RowValues::colStr($receipt, 'command_hash'), $hash)) {
                         throw new CatalogConflict('Idempotency key was used for another command.');
                     }
+                    $replayed = true;
 
                     return RowValues::object(json_decode(RowValues::colStr($receipt, 'result'), false, 512, JSON_THROW_ON_ERROR));
                 }
@@ -224,6 +263,7 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
                 if ($previous !== null && RowValues::colNullableStr($previous, 'retired_at') !== null) {
                     throw new CatalogInvalidMutation('Retired catalog identities cannot be changed or revived.');
                 }
+                $wasCreated = $previous === null;
                 $revision = $expectedRevision + 1;
                 $patch = $changes($previous);
                 $fields = array_keys(array_filter(
@@ -304,6 +344,13 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
         }
 
         return $prev !== $value;
+    }
+
+    private static function dispatchEvent(object $event): void
+    {
+        if (app()->bound(Dispatcher::class)) {
+            app(Dispatcher::class)->dispatch($event);
+        }
     }
 
     /**

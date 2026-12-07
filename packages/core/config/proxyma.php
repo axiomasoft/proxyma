@@ -15,6 +15,7 @@ return [
     |
     */
     'connection' => env('PROXYMA_DB_CONNECTION', env('DB_CONNECTION', 'pgsql')),
+    // The host connection sets search_path for this optional PostgreSQL schema.
     'schema' => env('PROXYMA_DB_SCHEMA'),
     'table_prefix' => 'pxm_',
 
@@ -87,6 +88,9 @@ return [
     'scheduler' => ['enabled' => false],
 
     'maintenance' => ['batch_size' => 32, 'retention_seconds' => 2592000],
+
+    // Exact proxy host => list of allowed non-public canonical IP bindings.
+    'private_proxies' => [],
 
     // CA bundle and client mTLS certificate/key paths; private key material is never stored inline in config.
     'tls' => [

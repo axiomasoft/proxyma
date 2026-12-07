@@ -14,6 +14,7 @@ enum AuthorityLockTier: int
     case Operation = 30;
     case Policy = 40;
     case Profile = 50;
+    case ProfileHealth = 55;
     case Endpoint = 60;
     case Route = 70;
     case RouteHealth = 80;

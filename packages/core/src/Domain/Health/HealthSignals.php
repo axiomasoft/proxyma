@@ -15,6 +15,7 @@ final readonly class HealthSignals
     public function forScope(HealthScope $scope): HealthSignal
     {
         return match ($scope) {
+            HealthScope::Profile => $this->route === HealthSignal::Success && $this->target === HealthSignal::Success ? HealthSignal::Success : HealthSignal::Ignored,
             HealthScope::Route => $this->route,
             HealthScope::RouteTarget => $this->pair,
             HealthScope::Target => $this->target,

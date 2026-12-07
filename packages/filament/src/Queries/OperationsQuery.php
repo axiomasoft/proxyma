@@ -34,12 +34,16 @@ class OperationsQuery
     }
 
     /** @return Paginator<int, array<string, mixed>> */
-    public function page(string $kind, int $page = 1, HealthScope $healthScope = HealthScope::Route): Paginator
+    public function page(string $kind, int $page = 1, HealthScope $healthScope = HealthScope::Route, int $perPage = 25, ?string $scopeFilter = null): Paginator
     {
         $this->authorize($kind);
         [$table, $columns] = $this->projection($kind, $healthScope);
         $query = $this->query($table);
-        $paginator = $query->orderBy('id')->simplePaginate(25, $columns, 'operationsPage', max(1, min(100000, $page)));
+        if ($kind === 'budgets' && $scopeFilter !== null && $scopeFilter !== '') {
+            $query->where('scope_key', 'like', $scopeFilter.':%');
+        }
+        $perPage = max(1, min(100, $perPage));
+        $paginator = $query->orderBy('id')->simplePaginate($perPage, $columns, 'operationsPage', max(1, min(100000, $page)));
         if (! $paginator instanceof Paginator) {
             throw new LogicException('Expected Paginator instance.');
         }
@@ -106,7 +110,9 @@ class OperationsQuery
     {
         return match ($kind) {
             'budgets' => ['budgets', ['id', 'scope_key', 'revision', 'emission_interval_us', 'burst', 'max_inflight', 'inflight', 'tat', 'send_tat', 'cooldown_until', 'hour_limit', 'day_limit', 'quota_policy_key', 'traffic_parent_id']],
-            'health' => [$scope->value, ['id', ...($scope !== HealthScope::Target ? ['route_id'] : []), ...($scope !== HealthScope::Route ? ['target_id'] : []), 'state', 'state_version', 'health_epoch', 'reason_code', 'open_until', 'probe_until']],
+            'health' => [$scope->value, ['id', ...match ($scope) {
+                HealthScope::Profile => ['profile_id'], HealthScope::Route => ['route_id'], HealthScope::RouteTarget => ['route_id', 'target_id'], HealthScope::Target => ['target_id']
+            }, 'state', 'state_version', 'health_epoch', 'reason_code', 'open_until', 'probe_until']],
             'attempts' => ['attempts', ['id', 'operation_id', 'physical_attempt_id', 'status', 'authorized_at', 'completed_at']],
             'audit' => ['audit_events', ['id', 'entity_type', 'entity_id', 'event_kind', 'ability', 'previous_revision', 'revision', 'actor_type', 'actor_id', 'reason', 'created_at']],
             default => throw new InvalidArgumentException('Unknown operations section.'),

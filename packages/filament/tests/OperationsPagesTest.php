@@ -208,7 +208,7 @@ it('показывает route pair target holds отдельно и reset ме�
     $audit = $this->table('audit_events')->where('ability', 'health.reset')->sole();
     expect($audit->entity_type)->toBe($scope)->and($audit->entity_id)->toBe($id)
         ->and($audit->reason)->toBe(hash('sha256', 'Сброс точной области'));
-})->with(['route_health', 'route_target_health', 'target_health']);
+})->with(['profile_health', 'route_health', 'route_target_health', 'target_health']);
 
 it('reset отвергает missing reason stale revision и отозванное разрешение на прямом вызове', function (): void {
     $id = $this->table('route_health')->value('id');

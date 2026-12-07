@@ -87,6 +87,14 @@ final readonly class ReservationCatalogLocks
             throw new AdmissionRejected('profile_membership_changed');
         }
         $versions['profile:'.$profileId] = $profileRev;
+        $profileHealthId = RowValues::str($db->table($t['profile_health'])->where('tenant_key', $tenant->value)->where('profile_id', $profileId)->value('id')
+            ?? throw new AdmissionRejected('profile_health_missing'));
+        $profileHealth = RowValues::object($this->locks->rows(AuthorityLockTier::ProfileHealth, $tenant, [$profileHealthId], $tx)[0] ?? null);
+        if (! $probeClaim) {
+            $this->health($profileHealth, $input);
+        }
+        $epochs = ['profile_health:'.$profileHealthId => RowValues::colInt($profileHealth, 'health_epoch')];
+        $versions['profile_health:'.$profileHealthId] = RowValues::colInt($profileHealth, 'state_version');
         if ($input->route->endpointId !== null) {
             $endpoint = RowValues::object($this->locks->catalogueRows(AuthorityLockTier::Endpoint, $input->route->tenantKey, [$input->route->endpointId->value], $tx)[0] ?? null);
             $endpointRev = RowValues::colInt($endpoint, 'revision');
@@ -117,7 +125,6 @@ final readonly class ReservationCatalogLocks
             }
             $versions['grant:'.$grant->id->value] = $grant->revision;
         }
-        $epochs = [];
         $routeTenantKey = RowValues::colStr($route, 'tenant_key');
         foreach ([['route_health', AuthorityLockTier::RouteHealth], ['route_target_health', AuthorityLockTier::RouteTargetHealth]] as [$name, $tier]) {
             $query = $db->table($t[$name])->where('tenant_key', $routeTenantKey)->where('route_id', $routeId);

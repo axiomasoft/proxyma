@@ -95,7 +95,9 @@ final readonly class ReconcileRepository
         ));
         $endpoints = array_values($db->table($t['endpoints'])->whereIn('id', array_values(array_unique([...$pinnedEndpoints, ...$routeEndpointIds])))->get()->all());
         $fetchedRouteIds = array_map(static fn (stdClass $r): string => RowValues::colStr($r, 'id'), $routes);
+        $profileHealth = array_values($db->table($t['profile_health'])->where('tenant_key', $tenant->value)->where('profile_id', $rootProfileId)->get()->all());
         $tiers = [
+            [AuthorityLockTier::ProfileHealth, $profileHealth],
             [AuthorityLockTier::Endpoint, $endpoints],
             [AuthorityLockTier::Route, $routes],
         ];
@@ -120,6 +122,7 @@ final readonly class ReconcileRepository
                 $healthEpoch = RowValues::colNullableInt($locked, 'health_epoch');
                 if ($healthEpoch !== null) {
                     $name = match ($tier) {
+                        AuthorityLockTier::ProfileHealth => 'profile_health',
                         AuthorityLockTier::RouteHealth => 'route_health',
                         AuthorityLockTier::RouteTargetHealth => 'route_target_health',
                         default => 'target_health',

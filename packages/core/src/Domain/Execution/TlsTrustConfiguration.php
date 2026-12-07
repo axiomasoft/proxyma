@@ -20,6 +20,7 @@ final readonly class TlsTrustConfiguration
         public ?string $clientKeyPath = null,
         public ?ContentHash $clientCertSha256 = null,
         public ?ContentHash $clientKeySha256 = null,
+        public ?ContentHash $pinnedPublicKeySha256 = null,
     ) {
         if (! $verifyPeer || ! $verifyHost) {
             throw new InvalidArgumentException('Peer and host TLS verification cannot be disabled in Proxyma.');

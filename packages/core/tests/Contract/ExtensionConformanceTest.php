@@ -278,10 +278,11 @@ it('contributor отклоняет чужой tenant key и незаявленн
 });
 
 it('shared contributor требует явный tenant grant', function (bool $grant): void {
-    $key = 'shared:consumer';
+    $schema = new BudgetScopeSchema('consumer', sharedTenants: $grant ? [$this->tenant->value] : []);
+    $key = $schema->prefix($this->tenant).'shared';
     $this->budget($key, TenantKey::system());
     $registry = conformanceRegistry($this, [new ExtensionDefinition('shared', ExtensionKind::BudgetScopeContributor,
-        new FixtureBudgetContributor([new BudgetConstraint($key, 1)]), budgetSchema: new BudgetScopeSchema('consumer', keys: [$key], sharedTenants: $grant ? [$this->tenant->value] : []))]);
+        new FixtureBudgetContributor([new BudgetConstraint($key, 1)]), budgetSchema: $schema)]);
     $this->app->instance(DefinitionRegistry::class, $registry);
     $this->reconfigureProxyma(['extensions.budget_contributors' => ['shared']]);
     $this->reservations = $this->app->make(ReservationService::class);

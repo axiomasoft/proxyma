@@ -288,17 +288,14 @@ it('enforces Catalog identity invariants: CanonicalOrigin, Endpoint, Route XOR, 
     expect(static fn (): CatalogMutationActor => new CatalogMutationActor('operator', ''))->toThrow(InvalidArgumentException::class);
 });
 
-it('enforces DemandState, PermitState, legacy released mapping, and LateReceiptTransition invariants', function (): void {
+it('enforces DemandState, PermitState, and LateReceiptTransition invariants', function (): void {
     // DemandState lifecycle
     expect(DemandState::Active->canTransitionTo(DemandState::Admitted))->toBeTrue()
         ->and(DemandState::Active->canTransitionTo(DemandState::Cancelled))->toBeTrue()
         ->and(DemandState::Active->canTransitionTo(DemandState::Expired))->toBeTrue()
         ->and(DemandState::Active->canTransitionTo(DemandState::Completed))->toBeFalse()
         ->and(DemandState::Admitted->canTransitionTo(DemandState::Completed))->toBeTrue()
-        ->and(DemandState::Completed->canTransitionTo(DemandState::Active))->toBeFalse()
-        ->and(DemandState::fromLegacyState('queued'))->toBe(DemandState::Active)
-        ->and(DemandState::fromLegacyState('granted', false))->toBe(DemandState::Admitted)
-        ->and(DemandState::fromLegacyState('granted', true))->toBe(DemandState::Completed);
+        ->and(DemandState::Completed->canTransitionTo(DemandState::Active))->toBeFalse();
 
     // DemandTicket deadline invariant and fair FIFO tie-break
     $now = new DateTimeImmutable('2026-11-09T18:00:00Z');
@@ -356,17 +353,6 @@ it('enforces DemandState, PermitState, legacy released mapping, and LateReceiptT
         ->and(PermitState::Authorized->holdsInflightCapacity())->toBeTrue()
         ->and(PermitState::UnknownAfterAuthorization->holdsInflightCapacity())->toBeFalse()
         ->and(PermitState::Completed->holdsInflightCapacity())->toBeFalse();
-
-    // Legacy 'released' mapping: never blindly renamed to 'completed' without send/receipt facts
-    expect(PermitState::fromLegacyStatus('released', wasAuthorized: false))->toBe(PermitState::CancelledBeforeSend)
-        ->and(PermitState::fromLegacyStatus('released', wasAuthorized: true, hasVerifiedReceipt: false))->toBe(PermitState::UnknownAfterAuthorization)
-        ->and(PermitState::fromLegacyStatus('released', wasAuthorized: true))->toBe(PermitState::UnknownAfterAuthorization)
-        ->and(PermitState::fromLegacyStatus('released', wasAuthorized: true, hasVerifiedReceipt: true))->toBe(PermitState::Completed)
-        ->and(PermitState::fromLegacyStatus('expired', wasAuthorized: false))->toBe(PermitState::ExpiredBeforeSend)
-        ->and(PermitState::fromLegacyStatus('expired', wasAuthorized: true, hasVerifiedReceipt: false))->toBe(PermitState::UnknownAfterAuthorization);
-
-    expect(static fn (): PermitState => PermitState::fromLegacyStatus('reserved', wasAuthorized: true))->toThrow(InvalidArgumentException::class);
-    expect(static fn (): PermitState => PermitState::fromLegacyStatus('sent', wasAuthorized: false))->toThrow(InvalidArgumentException::class);
 
     // Late receipt transition: unknown_after_authorization -> completed
     $opId = Uuid::random();

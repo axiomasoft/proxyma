@@ -3,9 +3,6 @@
     "description": "Proxyma core — governed egress routing, quota admission, health, and policy runtime for Laravel.",
     "type": "library",
     "license": "proprietary",
-    "replace": {
-        "axiomasoft/proxyma": "self.version"
-    },
     "require": {
         "php": ">=8.4 <8.7",
         "ext-curl": "*",
@@ -30,10 +27,7 @@
     "autoload": {
         "psr-4": {
             "Proxyma\\": "src/"
-        },
-        "files": [
-            "src/aliases.php"
-        ]
+        }
     },
     "extra": {
         "laravel": {

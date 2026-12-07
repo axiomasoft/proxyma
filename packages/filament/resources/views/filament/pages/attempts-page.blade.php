@@ -1,19 +1,49 @@
 <x-filament-panels::page>
-    <p>Unknown after authorization: отправка могла состояться, consumed не возвращается. Только диагностика; blind retry недоступен.</p>
-    @forelse ($records as $record)
-        <p wire:key="attempt-{{ $record['id'] }}">
-            {{ $record['id'] }} · operation {{ $record['operation_id'] }} · {{ $record['status'] }}
-            <x-filament::button wire:click="edit('{{ $record['id'] }}')">Диагностика</x-filament::button>
+    <div class="space-y-6">
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+            Только диагностика; повторная отправка вслепую (blind retry) недоступна.
         </p>
-    @empty
-        <p>Нет доступных попыток.</p>
-    @endforelse
-    @include('proxyma-filament::operations-pagination')
-    @if ($editing !== [])
-        <x-filament::section heading="Диагностика попытки">
-            <p>Attempt {{ $editing['id'] }} · operation {{ $editing['operation_id'] }} · physical attempt {{ $editing['physical_attempt_id'] }}</p>
-            <p>{{ $editing['status'] }} · authorized {{ $editing['authorized_at'] }} · completed {{ $editing['completed_at'] ?? 'нет receipt' }}</p>
-            <p>Детали URL, headers, body, owner tokens и secret refs скрыты.</p>
-        </x-filament::section>
-    @endif
+
+        {{ $this->table }}
+
+        @if ($editing !== [])
+            <x-filament::section
+                :heading="__('proxyma-filament::proxyma.pages.attempts.details_heading')"
+                :description="__('proxyma-filament::proxyma.pages.attempts.privacy_note')"
+            >
+                <dl class="grid grid-cols-1 gap-4 sm:grid-cols-3 text-sm">
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">ID попытки</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['id'] }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Операция</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['operation_id'] }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Физическая попытка</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['physical_attempt_id'] }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Статус</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['status'] }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Авторизована</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['authorized_at'] }}</dd>
+                    </div>
+                    <div>
+                        <dt class="text-gray-500 dark:text-gray-400">Завершена</dt>
+                        <dd class="font-mono text-xs mt-1">{{ $editing['completed_at'] ?? 'нет receipt' }}</dd>
+                    </div>
+                </dl>
+
+                <div class="pt-4">
+                    <x-filament::button type="button" color="gray" wire:click="closeEditing">
+                        {{ __('proxyma-filament::proxyma.common.cancel') }}
+                    </x-filament::button>
+                </div>
+            </x-filament::section>
+        @endif
+    </div>
 </x-filament-panels::page>

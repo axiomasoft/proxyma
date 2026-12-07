@@ -36,6 +36,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         'health_cooldown_scopes',
         'scheduler',
         'maintenance',
+        'private_proxies',
         'tls',
         'egress',
         'extensions',
@@ -45,6 +46,7 @@ final readonly class ProxymaOptions implements OptionsFactory
     /**
      * @param  array<string, int>  $trafficShares
      * @param  list<string>  $healthCooldownScopes
+     * @param  array<string, list<string>>  $privateProxies
      */
     public function __construct(
         public string $connection = 'pgsql',
@@ -64,6 +66,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         public ExtensionsOptions $extensions = new ExtensionsOptions,
         public PolicyOptions $policy = new PolicyOptions,
         public ?string $schema = null,
+        public array $privateProxies = [],
         public EgressOptions $egress = new EgressOptions,
     ) {}
 
@@ -108,6 +111,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         $trafficShares = self::readTrafficShares($validator, $path.'.traffic_shares', $config['traffic_shares'] ?? []);
         $cooldownScopes = self::readCooldownScopes($validator, $path.'.health_cooldown_scopes', $config['health_cooldown_scopes'] ?? []);
         $schedulerEnabled = self::readSchedulerEnabled($validator, $path.'.scheduler', $config['scheduler'] ?? []);
+        $privateProxies = self::readPrivateProxies($validator, $path.'.private_proxies', $config['private_proxies'] ?? []);
 
         $rawSettings = self::requireSectionArray($validator, $path.'.settings', $config['settings'] ?? []);
         $rawSafety = self::requireSectionArray($validator, $path.'.safety', $config['safety'] ?? []);
@@ -141,6 +145,7 @@ final readonly class ProxymaOptions implements OptionsFactory
             policy: PolicyOptions::fromArray($rawPolicy, $path.'.policy'),
             schema: $schema,
             egress: EgressOptions::fromArray($rawEgress, $path.'.egress'),
+            privateProxies: $privateProxies,
         );
     }
 
@@ -251,5 +256,47 @@ final readonly class ProxymaOptions implements OptionsFactory
         }
 
         return $enabled;
+    }
+
+    /** @return array<string, list<string>> */
+    private static function readPrivateProxies(ConfigurationValidator $validator, string $path, mixed $value): array
+    {
+        if (! is_array($value)) {
+            $validator->add($path, 'must be an associative map of proxy hosts to lists of canonical IP addresses');
+
+            return [];
+        }
+
+        $bindings = [];
+
+        foreach ($value as $host => $ips) {
+            if (! is_string($host) || trim($host) === '') {
+                $validator->add($path, 'proxy host keys must be non-empty strings');
+
+                return [];
+            }
+
+            if (! is_array($ips) || ! array_is_list($ips)) {
+                $validator->add($path.'.'.$host, 'must be a list of IP address strings');
+
+                return [];
+            }
+
+            $list = [];
+
+            foreach ($ips as $ip) {
+                if (! is_string($ip) || filter_var($ip, FILTER_VALIDATE_IP) === false) {
+                    $validator->add($path.'.'.$host, 'must contain only valid IP address strings');
+
+                    return [];
+                }
+
+                $list[] = (string) inet_ntop((string) inet_pton($ip));
+            }
+
+            $bindings[$host] = $list;
+        }
+
+        return $bindings;
     }
 }

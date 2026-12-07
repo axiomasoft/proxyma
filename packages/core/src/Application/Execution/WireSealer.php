@@ -95,7 +95,7 @@ final readonly class WireSealer
         ?TlsTrustConfiguration $proxyTls,
         ?ProxyDestination $proxy,
     ): ContentHash {
-        return new ContentHash(hash_hmac('sha256', json_encode([
+        $fields = [
             'request' => [
                 $request->operationId->value,
                 $request->physicalAttemptId->value,
@@ -128,8 +128,6 @@ final readonly class WireSealer
                     $request->responseProfile->maxTextBytes,
                     $request->responseProfile->charsetDefault,
                 ],
-                $request->draftOnly,
-                $request->profileKey,
             ],
             $route->tenantKey->value, $route->id->value, $route->revision, $route->kind->value, $route->endpointId?->value,
             $route->endpointRevision, $route->credentialVersion, $route->egress->key,
@@ -137,12 +135,37 @@ final readonly class WireSealer
             $destination->targetId?->value, $destination->targetRevision, $destination->destinationPolicyKey, $destination->originalHost, $destination->port,
             $destination->targetOrigin?->value(),
             $tls->verifyPeer, $tls->verifyHost, $tls->caBundlePath, $tls->pinnedCertificateSha256?->hex, $tls->caBundleSha256?->hex,
-            $tls->clientCertPath, $tls->clientKeyPath, $tls->clientCertSha256?->hex, $tls->clientKeySha256?->hex,
-            $proxyTls,
+            $proxyTls === null ? null : [
+                'verifyPeer' => $proxyTls->verifyPeer,
+                'verifyHost' => $proxyTls->verifyHost,
+                'caBundlePath' => $proxyTls->caBundlePath,
+                'pinnedCertificateSha256' => $proxyTls->pinnedCertificateSha256,
+                'caBundleSha256' => $proxyTls->caBundleSha256,
+            ],
             $proxy,
             $credential?->reference->reference, $credential?->reference->version,
             $credential === null ? null : hash_hmac('sha256', ($credential->username ?? '')."\0".$credential->revealSecret(), $this->digestKey),
-        ], JSON_THROW_ON_ERROR), $this->digestKey));
+        ];
+
+        if ($request->draftOnly || $request->profileKey !== null) {
+            $fields['draft_policy'] = [$request->draftOnly, $request->profileKey];
+        }
+
+        // Existing permits and retries retain their fingerprint when the added TLS options are unused.
+        foreach (['origin_tls' => $tls, 'proxy_tls' => $proxyTls] as $side => $trust) {
+            $material = array_filter([
+                'pinnedPublicKeySha256' => $trust?->pinnedPublicKeySha256?->hex,
+                'clientCertPath' => $trust?->clientCertPath,
+                'clientKeyPath' => $trust?->clientKeyPath,
+                'clientCertSha256' => $trust?->clientCertSha256?->hex,
+                'clientKeySha256' => $trust?->clientKeySha256?->hex,
+            ], static fn (?string $value): bool => $value !== null);
+            if ($material !== []) {
+                $fields[$side] = $material;
+            }
+        }
+
+        return new ContentHash(hash_hmac('sha256', json_encode($fields, JSON_THROW_ON_ERROR), $this->digestKey));
     }
 
     public function __debugInfo(): array

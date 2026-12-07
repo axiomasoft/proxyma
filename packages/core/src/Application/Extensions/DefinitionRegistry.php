@@ -175,7 +175,7 @@ final class DefinitionRegistry
             $required = $extension->requiredCapabilities;
             sort($required, SORT_STRING);
             $schema = $extension->budgetSchema;
-            $keys = $schema->keys ?? [];
+            $keys = [];
             $grants = $schema->sharedTenants ?? [];
             sort($keys, SORT_STRING);
             sort($grants, SORT_STRING);

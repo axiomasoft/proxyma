@@ -40,7 +40,7 @@ final readonly class HealthReducer
         $openings = $row->recentOpenings;
         if ($open) {
             [$base, $cap] = match ($scope) {
-                HealthScope::Route => [$p->globalBaseSeconds, $p->globalCapSeconds],
+                HealthScope::Profile, HealthScope::Route => [$p->globalBaseSeconds, $p->globalCapSeconds],
                 HealthScope::RouteTarget => [$p->routeTargetBaseSeconds, $p->routeTargetCapSeconds],
                 HealthScope::Target => [$p->originCooldownSeconds, $p->originCooldownSeconds],
             };

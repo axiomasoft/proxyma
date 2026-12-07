@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Database\Connection;
+use Illuminate\Database\DatabaseTransactionsManager;
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Execution\WireSealer;
 use Proxyma\Configuration\ProxymaOptions;
@@ -572,7 +573,7 @@ it('enforces DraftOnlyPayloadGuard inside PhysicalHttpTransport::sendOnce() for 
     expect($options->egress->draftOnlyProfiles)->toBe(['banking.sber', 'banking.*']);
 
     $connection = new class(new PDO('sqlite::memory:')) extends Connection {};
-    $scope = new ConnectionScope($connection, new \Illuminate\Database\DatabaseTransactionsManager);
+    $scope = new ConnectionScope($connection, new DatabaseTransactionsManager);
     $sealer = new WireSealer($scope, str_repeat('s', 32));
 
     $buildCapability = static function (

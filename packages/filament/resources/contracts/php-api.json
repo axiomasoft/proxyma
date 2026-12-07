@@ -173,6 +173,44 @@
                     "return": "void",
                     "doc": []
                 },
+                "retireEndpoint": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "revision",
+                            "type": "int",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "reason",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "Proxyma\\Domain\\Catalog\\Endpoint",
+                    "doc": []
+                },
                 "rotate": {
                     "visibility": "public",
                     "static": false,
@@ -214,15 +252,6 @@
                             "variadic": false,
                             "optional": false,
                             "default": null,
-                            "flags": 0
-                        },
-                        {
-                            "name": "authorityVersion",
-                            "type": "?string",
-                            "by_reference": false,
-                            "variadic": false,
-                            "optional": true,
-                            "default": "null",
                             "flags": 0
                         }
                     ],
@@ -270,15 +299,6 @@
                             "variadic": false,
                             "optional": false,
                             "default": null,
-                            "flags": 0
-                        },
-                        {
-                            "name": "authorityVersion",
-                            "type": "?string",
-                            "by_reference": false,
-                            "variadic": false,
-                            "optional": true,
-                            "default": "null",
                             "flags": 0
                         }
                     ],
@@ -353,15 +373,6 @@
                             "variadic": false,
                             "optional": false,
                             "default": null,
-                            "flags": 4
-                        },
-                        {
-                            "name": "fence",
-                            "type": "?Proxyma\\Contracts\\Catalog\\CatalogMutationFence",
-                            "by_reference": false,
-                            "variadic": false,
-                            "optional": true,
-                            "default": "null",
                             "flags": 4
                         }
                     ],
@@ -696,6 +707,15 @@
                             "optional": true,
                             "default": "false",
                             "flags": 0
+                        },
+                        {
+                            "name": "perPage",
+                            "type": "int",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "25",
+                            "flags": 0
                         }
                     ],
                     "return": "Illuminate\\Pagination\\Paginator",
@@ -713,6 +733,269 @@
             ],
             "enum_backing": null,
             "enum_cases": []
+        },
+        "Proxyma\\Filament\\Contracts\\BindingTargetResolver": {
+            "kind": "interface",
+            "layer": "spi",
+            "since": "1.1",
+            "final": false,
+            "readonly": false,
+            "abstract": false,
+            "extends": [],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "label": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "targetId",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "?string",
+                    "doc": []
+                },
+                "options": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "search",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "''",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": [],
+            "spi_kind": "implement"
+        },
+        "Proxyma\\Filament\\Contracts\\CatalogExtension": {
+            "kind": "interface",
+            "layer": "spi",
+            "since": "1.1",
+            "final": false,
+            "readonly": false,
+            "abstract": false,
+            "extends": [],
+            "implements": [],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "afterRetire": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "entity",
+                            "type": "Proxyma\\Domain\\Catalog\\Endpoint",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "void",
+                    "doc": []
+                },
+                "afterSave": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "entity",
+                            "type": "Proxyma\\Domain\\Catalog\\Endpoint|Proxyma\\Domain\\Catalog\\Route|Proxyma\\Domain\\Catalog\\RouteProfile",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "formData",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "void",
+                    "doc": []
+                },
+                "defaultFormData": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                },
+                "extraFormComponents": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                },
+                "extraRowData": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "recordIds",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                },
+                "extraTableColumns": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                },
+                "hydrateFormData": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "kind",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "recordId",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "array",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": [],
+            "spi_kind": "implement"
         },
         "Proxyma\\Filament\\Pages\\Budgets\\BudgetsPage": {
             "kind": "class",
@@ -768,6 +1051,66 @@
                     "return": "Filament\\Schemas\\Schema",
                     "doc": []
                 },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableFilters": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
                 "updateBudget": {
                     "visibility": "public",
                     "static": false,
@@ -787,16 +1130,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'budgets'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u0411\u044e\u0434\u0436\u0435\u0442\u044b'",
                     "doc": [],
                     "hooks": []
                 },
@@ -857,6 +1190,36 @@
                         }
                     ],
                     "return": "void",
+                    "doc": []
+                },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
                     "doc": []
                 },
                 "mount": {
@@ -948,6 +1311,26 @@
                     "parameters": [],
                     "return": "Proxyma\\Domain\\Health\\HealthScope",
                     "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
                 }
             },
             "properties": {
@@ -968,16 +1351,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'health'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u0417\u0434\u043e\u0440\u043e\u0432\u044c\u0435 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u043e\u0432'",
                     "doc": [],
                     "hooks": []
                 },
@@ -1049,7 +1422,58 @@
             "implements": [],
             "uses": [],
             "doc": [],
-            "methods": {},
+            "methods": {
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                }
+            },
             "properties": {
                 "kind": {
                     "flags": 10,
@@ -1058,16 +1482,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'attempts'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u041f\u043e\u043f\u044b\u0442\u043a\u0438'",
                     "doc": [],
                     "hooks": []
                 },
@@ -1099,7 +1513,48 @@
             "implements": [],
             "uses": [],
             "doc": [],
-            "methods": {},
+            "methods": {
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                }
+            },
             "properties": {
                 "kind": {
                     "flags": 10,
@@ -1108,16 +1563,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'audit'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u0410\u0443\u0434\u0438\u0442'",
                     "doc": [],
                     "hooks": []
                 },
@@ -1146,9 +1591,12 @@
             "extends": [
                 "Filament\\Pages\\Page"
             ],
-            "implements": [],
+            "implements": [
+                "Filament\\Tables\\Contracts\\HasTable"
+            ],
             "uses": [
-                "Packman\\Filament\\Concerns\\Authorization\\AuthorizesPage"
+                "Packman\\Filament\\Concerns\\Authorization\\AuthorizesPage",
+                "Filament\\Tables\\Concerns\\InteractsWithTable"
             ],
             "doc": [],
             "methods": {
@@ -1222,6 +1670,16 @@
                     "return": "void",
                     "doc": []
                 },
+                "closeEditing": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "void",
+                    "doc": []
+                },
                 "command": {
                     "visibility": "protected",
                     "static": false,
@@ -1282,6 +1740,16 @@
                     "return": "array",
                     "doc": []
                 },
+                "emptyStateHeading": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
                 "form": {
                     "visibility": "public",
                     "static": false,
@@ -1302,14 +1770,54 @@
                     "return": "Filament\\Schemas\\Schema",
                     "doc": []
                 },
-                "getViewData": {
-                    "visibility": "protected",
-                    "static": false,
+                "getNavigationGroup": {
+                    "visibility": "public",
+                    "static": true,
                     "final": false,
                     "abstract": false,
                     "by_reference": false,
                     "parameters": [],
-                    "return": "array",
+                    "return": "string|UnitEnum|null",
+                    "doc": []
+                },
+                "getNavigationIcon": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|BackedEnum|null",
+                    "doc": []
+                },
+                "getNavigationSort": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?int",
+                    "doc": []
+                },
+                "getSlug": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "panel",
+                            "type": "?Filament\\Panel",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "string",
                     "doc": []
                 },
                 "mount": {
@@ -1330,6 +1838,56 @@
                     "by_reference": false,
                     "parameters": [],
                     "return": "Proxyma\\Domain\\Health\\HealthScope",
+                    "doc": []
+                },
+                "table": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "table",
+                            "type": "Filament\\Tables\\Table",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "Filament\\Tables\\Table",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": true,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableFilters": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
                     "doc": []
                 }
             },
@@ -1361,16 +1919,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": null,
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationGroup": {
-                    "flags": 10,
-                    "type": "string|UnitEnum|null",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'Proxyma'",
                     "doc": [],
                     "hooks": []
                 },
@@ -1423,6 +1971,86 @@
                         }
                     ],
                     "return": "Filament\\Schemas\\Schema",
+                    "doc": []
+                },
+                "getNavigationGroup": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|UnitEnum|null",
+                    "doc": []
+                },
+                "getNavigationIcon": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|BackedEnum|null",
+                    "doc": []
+                },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getNavigationSort": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?int",
+                    "doc": []
+                },
+                "getSlug": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "panel",
+                            "type": "?Filament\\Panel",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
                     "doc": []
                 },
                 "isReadOnly": {
@@ -1507,26 +2135,6 @@
                     "doc": [],
                     "hooks": []
                 },
-                "navigationGroup": {
-                    "flags": 10,
-                    "type": "string|UnitEnum|null",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'Proxyma'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u043f\u0430\u043d\u0435\u043b\u0435\u0439'",
-                    "doc": [],
-                    "hooks": []
-                },
                 "readOnly": {
                     "flags": 10,
                     "type": "bool",
@@ -1575,18 +2183,69 @@
             "implements": [],
             "uses": [],
             "doc": [],
-            "methods": {},
-            "properties": {
-                "navigationLabel": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
+            "methods": {
+                "getNavigationGroup": {
+                    "visibility": "public",
                     "static": true,
-                    "default": "'\u041e\u0431\u044a\u044f\u0441\u043d\u0435\u043d\u0438\u0435 \u043f\u043e\u043b\u0438\u0442\u0438\u043a\u0438'",
-                    "doc": [],
-                    "hooks": []
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|UnitEnum|null",
+                    "doc": []
                 },
+                "getNavigationIcon": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|BackedEnum|null",
+                    "doc": []
+                },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getNavigationSort": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?int",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                }
+            },
+            "properties": {
                 "readOnly": {
                     "flags": 10,
                     "type": "bool",
@@ -1825,6 +2484,36 @@
                     "return": "string",
                     "doc": []
                 },
+                "getNavigationGroup": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|UnitEnum|null",
+                    "doc": []
+                },
+                "getOperationsNavigationGroup": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|UnitEnum|null",
+                    "doc": []
+                },
+                "getSlugPrefix": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
                 "guardPanel": {
                     "visibility": "public",
                     "static": false,
@@ -1865,6 +2554,95 @@
                     "return": "static",
                     "doc": []
                 },
+                "navigationGroup": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "group",
+                            "type": "string|UnitEnum|null",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "operationsNavigationGroup": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "group",
+                            "type": "string|UnitEnum|null",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "overridePage": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "basePage",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "customPage",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "pages": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "pages",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
                 "register": {
                     "visibility": "public",
                     "static": false,
@@ -1883,6 +2661,86 @@
                         }
                     ],
                     "return": "void",
+                    "doc": []
+                },
+                "slugPrefix": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "prefix",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "withOperations": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "enabled",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "true",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "withPolicyTools": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "enabled",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "true",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
+                    "doc": []
+                },
+                "withoutPages": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "pages",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "static",
                     "doc": []
                 }
             },
@@ -2048,6 +2906,24 @@
                             "optional": true,
                             "default": "\\Proxyma\\Domain\\Health\\HealthScope::Route",
                             "flags": 0
+                        },
+                        {
+                            "name": "perPage",
+                            "type": "int",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "25",
+                            "flags": 0
+                        },
+                        {
+                            "name": "scopeFilter",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 0
                         }
                     ],
                     "return": "Illuminate\\Pagination\\Paginator",
@@ -2130,9 +3006,12 @@
             "extends": [
                 "Filament\\Pages\\Page"
             ],
-            "implements": [],
+            "implements": [
+                "Filament\\Tables\\Contracts\\HasTable"
+            ],
             "uses": [
-                "Packman\\Filament\\Concerns\\Authorization\\AuthorizesPage"
+                "Packman\\Filament\\Concerns\\Authorization\\AuthorizesPage",
+                "Filament\\Tables\\Concerns\\InteractsWithTable"
             ],
             "doc": [],
             "methods": {
@@ -2156,6 +3035,16 @@
                     "return": "bool",
                     "doc": []
                 },
+                "catalogExtension": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "Proxyma\\Filament\\Contracts\\CatalogExtension",
+                    "doc": []
+                },
                 "changePage": {
                     "visibility": "public",
                     "static": false,
@@ -2176,11 +3065,61 @@
                     "return": "void",
                     "doc": []
                 },
+                "createActionLabel": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
                 "defaults": {
                     "visibility": "protected",
                     "static": false,
                     "final": false,
                     "abstract": true,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "edit": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": true,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "id",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "void",
+                    "doc": []
+                },
+                "emptyStateHeading": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "extraFormComponents": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
                     "by_reference": false,
                     "parameters": [],
                     "return": "array",
@@ -2204,6 +3143,76 @@
                         }
                     ],
                     "return": "Filament\\Schemas\\Schema",
+                    "doc": []
+                },
+                "formSectionHeading": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getHeaderActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "getNavigationGroup": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|UnitEnum|null",
+                    "doc": []
+                },
+                "getNavigationIcon": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string|BackedEnum|null",
+                    "doc": []
+                },
+                "getNavigationSort": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?int",
+                    "doc": []
+                },
+                "getSlug": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "panel",
+                            "type": "?Filament\\Panel",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 0
+                        }
+                    ],
+                    "return": "string",
                     "doc": []
                 },
                 "getViewData": {
@@ -2295,19 +3304,49 @@
                     "parameters": [],
                     "return": "void",
                     "doc": []
+                },
+                "table": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "table",
+                            "type": "Filament\\Tables\\Table",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "Filament\\Tables\\Table",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": true,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
                 }
             },
             "properties": {
-                "authorityVersion": {
-                    "flags": 1,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "public",
-                    "static": false,
-                    "default": "null",
-                    "doc": [],
-                    "hooks": []
-                },
                 "catalogPage": {
                     "flags": 1,
                     "type": "int",
@@ -2335,16 +3374,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": null,
-                    "doc": [],
-                    "hooks": []
-                },
-                "navigationGroup": {
-                    "flags": 10,
-                    "type": "string|UnitEnum|null",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'Proxyma'",
                     "doc": [],
                     "hooks": []
                 },
@@ -2467,6 +3496,36 @@
                     "return": "Filament\\Schemas\\Schema",
                     "doc": []
                 },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
                 "rotateCredentials": {
                     "visibility": "public",
                     "static": false,
@@ -2475,6 +3534,26 @@
                     "by_reference": false,
                     "parameters": [],
                     "return": "void",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
+                },
+                "tableRecordActions": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
                     "doc": []
                 }
             },
@@ -2496,26 +3575,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'endpoint'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "slug": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'proxyma-endpoints'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "title": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u0423\u0437\u043b\u044b \u043f\u0440\u043e\u043a\u0441\u0438'",
                     "doc": [],
                     "hooks": []
                 }
@@ -2587,6 +3646,46 @@
                     ],
                     "return": "Filament\\Schemas\\Schema",
                     "doc": []
+                },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
                 }
             },
             "properties": {
@@ -2597,26 +3696,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'profile'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "slug": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'proxyma-profiles'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "title": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u041f\u0440\u043e\u0444\u0438\u043b\u0438 \u043c\u0430\u0440\u0448\u0440\u0443\u0442\u043e\u0432'",
                     "doc": [],
                     "hooks": []
                 }
@@ -2688,6 +3767,46 @@
                     ],
                     "return": "Filament\\Schemas\\Schema",
                     "doc": []
+                },
+                "getNavigationLabel": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "getSubheading": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "?string",
+                    "doc": []
+                },
+                "getTitle": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "string",
+                    "doc": []
+                },
+                "tableColumns": {
+                    "visibility": "protected",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": "array",
+                    "doc": []
                 }
             },
             "properties": {
@@ -2698,26 +3817,6 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'route'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "slug": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'proxyma-routes'",
-                    "doc": [],
-                    "hooks": []
-                },
-                "title": {
-                    "flags": 10,
-                    "type": "?string",
-                    "readonly": false,
-                    "visibility": "protected",
-                    "static": true,
-                    "default": "'\u041c\u0430\u0440\u0448\u0440\u0443\u0442\u044b'",
                     "doc": [],
                     "hooks": []
                 }

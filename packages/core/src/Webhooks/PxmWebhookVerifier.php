@@ -752,8 +752,8 @@ final class PxmWebhookVerifier
             return false;
         }
 
-        return ($handleStat['ino'] ?? -1) === ($pathStat['ino'] ?? -2)
-            && ($handleStat['dev'] ?? -1) === ($pathStat['dev'] ?? -2);
+        return $handleStat['ino'] === $pathStat['ino']
+            && $handleStat['dev'] === $pathStat['dev'];
     }
 
     private static function parseReplayExpiry(string $raw): ?int

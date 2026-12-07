@@ -75,5 +75,5 @@ it('terminates the DNS helper at the lookup deadline', function (): void {
     $lookup = new ReflectionMethod(DnsResolver::class, 'runLookup');
 
     expect(fn (): mixed => $lookup->invoke(null, 'sleep(10);', 'example.test.', 25))
-        ->toThrow(RuntimeException::class, 'DNS resolution failed.');
+        ->toThrow(RuntimeException::class, 'DNS resolution timed out.');
 });

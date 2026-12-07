@@ -20,6 +20,7 @@ use Proxyma\Domain\Execution\ScheduledPermit;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Execution\WireBody;
 use Proxyma\Domain\Execution\WireRequest;
+use Proxyma\Domain\Panels\BudgetScopeSchema;
 use Proxyma\Domain\Policy\BudgetConstraint;
 use Proxyma\Domain\Policy\PolicyScope;
 use Proxyma\Domain\Policy\TenantKey;
@@ -238,9 +239,10 @@ it('отклоняет reuse с другим cost body или route без до�
 
 it('predeclared contributor только сужает limits и вызывается до SQL transaction', function (): void {
     $calls = 0;
-    $this->budget('traffic:fixture');
+    $trafficKey = (new BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'traffic';
+    $this->budget($trafficKey);
     $this->table('budgets')->where('scope_key', '<>', $this->scopeKey)->update(['max_inflight' => 10]);
-    $this->contributor([new BudgetConstraint('traffic:fixture', 100000, 1, 10), new BudgetConstraint($this->scopeKey, 1, 100, 100)], function () use (&$calls): void {
+    $this->contributor([new BudgetConstraint($trafficKey, 100000, 1, 10), new BudgetConstraint($this->scopeKey, 1, 100, 100)], function () use (&$calls): void {
         expect($this->db->transactionLevel())->toBe(0);
         $calls++;
     });
@@ -256,8 +258,9 @@ it('predeclared contributor только сужает limits и вызывает
 });
 
 it('missing extra materialization и cross-tenant scope дают hold без first-reserve UPSERT', function (): void {
-    $this->budget('tenant:foreign', new TenantKey('foreign'));
-    $this->contributor([new BudgetConstraint('tenant:foreign', 1)]);
+    $foreignKey = (new BudgetScopeSchema('fixture.extra'))->prefix($this->tenant).'foreign';
+    $this->budget($foreignKey, new TenantKey('foreign'));
+    $this->contributor([new BudgetConstraint($foreignKey, 1)]);
     $intent = $this->demandOperation();
     $input = $this->reservationInput($intent);
     $before = $this->accounting();

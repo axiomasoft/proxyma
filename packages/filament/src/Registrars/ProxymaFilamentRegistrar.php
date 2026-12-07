@@ -17,9 +17,11 @@ use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Filament\BindingEditor;
 use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Contracts\CatalogExtension;
 use Proxyma\Filament\Internal\ProxymaSurfaceGate;
 use Proxyma\Filament\ProxymaPlugin;
 use Proxyma\Filament\Queries\OperationsQuery;
+use Proxyma\Filament\Support\NullCatalogExtension;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Security\ContainerTenantContextResolver;
 
@@ -50,6 +52,7 @@ final class ProxymaFilamentRegistrar implements PackageRegistrar
         });
 
         $app->bind(BindingEditor::class);
+        $app->bindIf(CatalogExtension::class, NullCatalogExtension::class);
         $app->bindIf(ProxymaPlugin::class, static fn (): ProxymaPlugin => new ProxymaPlugin);
     }
 
@@ -57,6 +60,10 @@ final class ProxymaFilamentRegistrar implements PackageRegistrar
     public function boot(Application $app): void
     {
         $app->make('view')->addNamespace('proxyma-filament', dirname(__DIR__, 2).'/resources/views');
+
+        if ($app->bound('translator')) {
+            $app->make('translator')->addNamespace('proxyma-filament', dirname(__DIR__, 2).'/resources/lang');
+        }
 
         if ($app->bound(FilamentSurfaceGate::class)) {
             $app->extend(FilamentSurfaceGate::class, static fn (FilamentSurfaceGate $inner, Application $app): FilamentSurfaceGate => new ProxymaSurfaceGate(

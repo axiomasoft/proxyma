@@ -1118,7 +1118,7 @@ final class PolicyResolver implements PolicyResolverContract
             ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
         );
 
-        return $registryFp.':'.substr($configFp, 0, 16).':'.($this->definitions?->fingerprint() ?? 'legacy');
+        return $registryFp.':'.substr($configFp, 0, 16).':'.($this->definitions?->fingerprint() ?? 'none');
     }
 
     private function requireConnection(): Connection

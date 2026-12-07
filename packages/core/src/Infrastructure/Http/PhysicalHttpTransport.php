@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Proxyma\Infrastructure\Http;
 
 use Closure;
+use CurlHandle;
 use LengthException;
 use LogicException;
 use Packman\Attributes\Api;
@@ -15,6 +16,7 @@ use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;
+use Proxyma\Domain\Execution\ContentHash;
 use Proxyma\Domain\Execution\DecodedTextBody;
 use Proxyma\Domain\Execution\HttpResponseHead;
 use Proxyma\Domain\Execution\RawResponseBody;
@@ -26,6 +28,7 @@ use Proxyma\Domain\Execution\TransportMetrics;
 use Proxyma\Egress\Guards\DraftOnlyPayloadGuard;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Tls\GostMtlsProfileRegistry;
+use SensitiveParameter;
 use Throwable;
 
 #[Api(since: '1.0')]
@@ -33,6 +36,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
 {
     // ext-curl не экспортирует CURLE_LOGIN_DENIED во всех поддержанных сборках; ABI код стабилен.
     private const int CurlLoginDenied = 67;
+
+    private const int MAX_CLIENT_PEM_BYTES = 4 * 1024 * 1024;
 
     /**
      * @param  (Closure(): bool)|null  $cancelled
@@ -60,9 +65,9 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($request->wire !== $wire->request || ! $request->snapshot->fullFingerprint->equals($wire->request->fingerprint())) {
             throw new LogicException('Capability does not match its prepared wire.');
         }
-        $this->verifyTrust($wire->tls);
+        $this->verifyTrust($wire->tls, $wire->destination->url->origin->scheme === 'https');
         if ($wire->proxyTls !== null) {
-            $this->verifyTrust($wire->proxyTls);
+            $this->verifyTrust($wire->proxyTls, $wire->route->kind === RouteKind::Proxy && $wire->proxy?->endpoint->protocol === ProxyProtocol::Https);
         }
 
         $sanitizedBody = null;
@@ -178,6 +183,10 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             if (! curl_setopt_array($curl, $options)) {
                 throw new LogicException('Unable to bind sealed cURL options.');
             }
+            $this->bindClientIdentity($curl, $wire->tls, false);
+            if ($wire->proxyTls !== null) {
+                $this->bindClientIdentity($curl, $wire->proxyTls, true);
+            }
             $cancelled = $this->cancelled !== null && ($this->cancelled)();
             $this->scope->assertOutsideTransaction();
             $request->consume();
@@ -252,25 +261,64 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
                 curl_multi_remove_handle($multi, $curl);
             }
             curl_multi_close($multi);
-            curl_close($curl);
         }
     }
 
-    private function verifyTrust(TlsTrustConfiguration $trust): void
+    private function verifyTrust(TlsTrustConfiguration $trust, bool $usesTls): void
     {
+        if ($trust->pinnedCertificateSha256 !== null) {
+            throw new LogicException('Certificate pins require a handshake verifier; unsupported pins fail closed.');
+        }
+        if (! $usesTls && ($trust->pinnedPublicKeySha256 !== null || $trust->clientCertPath !== null)) {
+            throw new LogicException('Public key pinning and client certificates require a TLS connection.');
+        }
         if ($trust->caBundlePath !== null && ($trust->caBundleSha256 === null || ! is_readable($trust->caBundlePath)
             || ! hash_equals($trust->caBundleSha256->hex, (string) @hash_file('sha256', $trust->caBundlePath)))) {
             throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
         }
 
-        if ($trust->clientCertPath !== null && ($trust->clientCertSha256 === null || ! is_readable($trust->clientCertPath)
-            || ! hash_equals($trust->clientCertSha256->hex, (string) @hash_file('sha256', $trust->clientCertPath)))) {
-            throw new LogicException('Sealed client mTLS certificate changed or is unavailable.');
+    }
+
+    private function bindClientIdentity(CurlHandle $curl, TlsTrustConfiguration $trust, bool $forProxy): void
+    {
+        if ($trust->clientCertPath === null && $trust->clientKeyPath === null) {
+            return;
         }
 
-        if ($trust->clientKeyPath !== null && ($trust->clientKeySha256 === null || ! is_readable($trust->clientKeyPath)
-            || ! hash_equals($trust->clientKeySha256->hex, (string) @hash_file('sha256', $trust->clientKeyPath)))) {
-            throw new LogicException('Sealed client mTLS private key changed or is unavailable.');
+        $this->bindClientFile($curl, $forProxy ? 'CURLOPT_PROXY_SSLCERT_BLOB' : 'CURLOPT_SSLCERT_BLOB',
+            $trust->clientCertPath, $trust->clientCertSha256, 'certificate');
+        $this->bindClientFile($curl, $forProxy ? 'CURLOPT_PROXY_SSLKEY_BLOB' : 'CURLOPT_SSLKEY_BLOB',
+            $trust->clientKeyPath, $trust->clientKeySha256, 'private key');
+    }
+
+    private function bindClientFile(CurlHandle $curl, string $optionName, ?string $path, ?ContentHash $digest, string $label): void
+    {
+        if (! defined($optionName) || ! is_int($option = constant($optionName))) {
+            throw new LogicException('This cURL installation cannot bind in-memory client TLS credentials.');
+        }
+
+        if ($digest !== null && $path !== null && is_file($path)) {
+            $bytes = @file_get_contents($path, length: self::MAX_CLIENT_PEM_BYTES + 1);
+            if ($bytes !== false && $bytes !== '' && strlen($bytes) <= self::MAX_CLIENT_PEM_BYTES
+                && hash_equals($digest->hex, hash('sha256', $bytes))) {
+                $this->setClientBlob($curl, $option, $bytes);
+
+                return;
+            }
+        }
+
+        throw new LogicException("Sealed client mTLS {$label} changed or is unavailable.");
+    }
+
+    private function setClientBlob(CurlHandle $curl, int $option, #[SensitiveParameter] string $bytes): void
+    {
+        try {
+            $bound = @curl_setopt($curl, $option, $bytes);
+        } catch (Throwable) {
+            $bound = false;
+        }
+        if (! $bound) {
+            throw new LogicException('Unable to bind in-memory client TLS credentials.');
         }
     }
 
@@ -308,7 +356,6 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             return true;
         }
 
-        /** @var list<string> $candidates */
         $candidates = array_values(array_filter([
             $wire->request->profileKey,
             $wire->route->routeKey,
@@ -397,12 +444,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($wire->tls->caBundlePath !== null) {
             $options[CURLOPT_CAINFO] = $wire->tls->caBundlePath;
         }
-        if ($wire->tls->pinnedCertificateSha256 !== null) {
-            $options[CURLOPT_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->tls->pinnedCertificateSha256->hex);
-        }
-        if ($wire->tls->clientCertPath !== null && $wire->tls->clientKeyPath !== null) {
-            $options[CURLOPT_SSLCERT] = $wire->tls->clientCertPath;
-            $options[CURLOPT_SSLKEY] = $wire->tls->clientKeyPath;
+        if ($wire->tls->pinnedPublicKeySha256 !== null) {
+            $options[CURLOPT_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->tls->pinnedPublicKeySha256->hex);
         }
         if ($wire->route->kind === RouteKind::Proxy) {
             $proxy = $wire->proxy ?? throw new LogicException('Proxy dispatch requires a sealed locally resolved endpoint.');
@@ -424,12 +467,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
                 if ($wire->proxyTls->caBundlePath !== null) {
                     $options[CURLOPT_PROXY_CAINFO] = $wire->proxyTls->caBundlePath;
                 }
-                if ($wire->proxyTls->pinnedCertificateSha256 !== null) {
-                    $options[CURLOPT_PROXY_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->proxyTls->pinnedCertificateSha256->hex);
-                }
-                if ($wire->proxyTls->clientCertPath !== null && $wire->proxyTls->clientKeyPath !== null) {
-                    $options[CURLOPT_PROXY_SSLCERT] = $wire->proxyTls->clientCertPath;
-                    $options[CURLOPT_PROXY_SSLKEY] = $wire->proxyTls->clientKeyPath;
+                if ($wire->proxyTls->pinnedPublicKeySha256 !== null) {
+                    $options[CURLOPT_PROXY_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->proxyTls->pinnedPublicKeySha256->hex);
                 }
             }
             if ($wire->credential !== null) {

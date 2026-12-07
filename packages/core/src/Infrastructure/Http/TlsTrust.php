@@ -16,6 +16,8 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 #[Api(since: '1.0')]
 final readonly class TlsTrust implements TlsTrustPolicy
 {
+    private const int MAX_PEM_BYTES = 4 * 1024 * 1024;
+
     /** @var array<string, string> */
     private array $originBundles;
 
@@ -132,7 +134,7 @@ final readonly class TlsTrust implements TlsTrustPolicy
             $clientCertPath = $clientPair['cert_path'];
             $clientKeyPath = $clientPair['key_path'];
             $certBytes = $this->readPemCertificates($clientCertPath, 'Configured client mTLS certificate is unavailable or invalid.');
-            $keyBytes = $this->readPemPrivateKey($clientKeyPath, 'Configured client mTLS private key is unavailable or invalid.');
+            $keyBytes = $this->readMatchingPrivateKey($clientKeyPath, $certBytes);
             $clientCertSha256 = ContentHash::of($certBytes);
             $clientKeySha256 = ContentHash::of($keyBytes);
         }
@@ -149,11 +151,11 @@ final readonly class TlsTrust implements TlsTrustPolicy
 
     private function readPemCertificates(string $path, string $errorMessage): string
     {
-        if (! is_file($path) || ! is_readable($path) || filesize($path) > 4 * 1024 * 1024) {
+        if (! is_file($path) || ! is_readable($path) || filesize($path) > self::MAX_PEM_BYTES) {
             throw new InvalidArgumentException($errorMessage);
         }
-        $bytes = @file_get_contents($path);
-        if (! is_string($bytes) || preg_match_all('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $bytes, $matches) < 1
+        $bytes = @file_get_contents($path, length: self::MAX_PEM_BYTES + 1);
+        if (! is_string($bytes) || strlen($bytes) > self::MAX_PEM_BYTES || preg_match_all('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', $bytes, $matches) < 1
             || trim((string) preg_replace('/-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----/s', '', $bytes)) !== '') {
             throw new InvalidArgumentException($errorMessage);
         }
@@ -166,14 +168,18 @@ final readonly class TlsTrust implements TlsTrustPolicy
         return $bytes;
     }
 
-    private function readPemPrivateKey(string $path, string $errorMessage): string
+    private function readMatchingPrivateKey(string $path, string $certificate): string
     {
-        if (! is_file($path) || ! is_readable($path) || filesize($path) > 4 * 1024 * 1024) {
+        $errorMessage = 'Configured client mTLS private key is unavailable or invalid.';
+        if (! is_file($path) || ! is_readable($path) || filesize($path) > self::MAX_PEM_BYTES) {
             throw new InvalidArgumentException($errorMessage);
         }
-        $bytes = @file_get_contents($path);
-        if (! is_string($bytes) || $bytes === '' || @openssl_pkey_get_private($bytes) === false) {
+        $bytes = @file_get_contents($path, length: self::MAX_PEM_BYTES + 1);
+        if (! is_string($bytes) || strlen($bytes) > self::MAX_PEM_BYTES || ($key = @openssl_pkey_get_private($bytes, '')) === false) {
             throw new InvalidArgumentException($errorMessage);
+        }
+        if (! openssl_x509_check_private_key($certificate, $key)) {
+            throw new InvalidArgumentException('Configured client mTLS certificate and private key do not match.');
         }
 
         return $bytes;

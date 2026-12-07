@@ -44,7 +44,6 @@ final class PackageSchema
         'target_health',
         'observations',
         'observation_applications',
-        'imported_health_samples',
         'audit_events',
         'shared_route_grants',
         'catalog_command_receipts',

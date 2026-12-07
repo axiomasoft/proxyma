@@ -222,7 +222,7 @@ it('declares stateless ProxymaCorePlugin facets, schema set, panels, and thin pr
         ->and($profile->hasConfiguration)->toBeTrue()
         ->and($profile->hasSchema)->toBeTrue()
         ->and($profile->tablePrefix)->toBe('pxm_')
-        ->and($profile->tableNouns)->toHaveCount(32)
+        ->and($profile->tableNouns)->toHaveCount(31)
         ->and($profile->schemaSetProviders)->toBe([ProxymaSchemaSets::class])
         ->and($profile->panelProviders)->toBe([ProxymaPanelProvider::class])
         ->and($profile->healthChecks)->toBe([ProxymaDoctorCheck::class]);

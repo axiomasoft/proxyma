@@ -137,6 +137,7 @@ final class AuthorityLocker
             AuthorityLockTier::Profile => ['route_profiles', 'id'],
             AuthorityLockTier::Endpoint => ['endpoints', 'id'],
             AuthorityLockTier::Route => ['routes', 'id'],
+            AuthorityLockTier::ProfileHealth => ['profile_health', 'id'],
             AuthorityLockTier::RouteHealth => ['route_health', 'id'],
             AuthorityLockTier::RouteTargetHealth => ['route_target_health', 'id'],
             AuthorityLockTier::Target => ['targets', 'id'],

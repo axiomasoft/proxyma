@@ -47,8 +47,11 @@ final readonly class HealthRepository
                 if (! str_starts_with($key, $scope->value.':')) {
                     continue;
                 }
+                if ($scope === HealthScope::Profile && ! isset($s['probe_epochs'][$key])) {
+                    continue;
+                }
                 $row = $db->table($t[$scope->value])->where('id', substr($key, strlen($scope->value) + 1))
-                    ->where('tenant_key', $scope === HealthScope::Target ? $fact->tenant->value : $owner)->first();
+                    ->where('tenant_key', in_array($scope, [HealthScope::Target, HealthScope::Profile], true) ? $fact->tenant->value : $owner)->first();
                 if ($row === null) {
                     continue;
                 }
@@ -56,17 +59,17 @@ final readonly class HealthRepository
                 if (($s['purpose'] ?? null) === 'probe' && (! $probeOwned || ! isset($probeEpochs[$key]))) {
                     $eligible = false;
                 }
-                if ($scope !== HealthScope::Target && RowValues::colNullableStr($row, 'route_id') !== ($s['route_id'] ?? null)) {
+                if (in_array($scope, [HealthScope::Route, HealthScope::RouteTarget], true) && RowValues::colNullableStr($row, 'route_id') !== ($s['route_id'] ?? null)) {
                     $eligible = false;
                 }
-                if ($scope !== HealthScope::Target) {
+                if (in_array($scope, [HealthScope::Route, HealthScope::RouteTarget], true)) {
                     $route = $db->table($t['routes'])->where('id', RowValues::colNullableStr($row, 'route_id'))->first();
                     if ($route === null || RowValues::colNullableStr($route, 'endpoint_id') !== ($s['endpoint_id'] ?? null)
                         || RowValues::colStr($route, 'egress_key') !== ($s['egress_key'] ?? null)) {
                         $eligible = false;
                     }
                 }
-                if ($scope !== HealthScope::Route && (RowValues::colNullableStr($row, 'target_id') !== ($s['target_id'] ?? null)
+                if (in_array($scope, [HealthScope::Target, HealthScope::RouteTarget], true) && (RowValues::colNullableStr($row, 'target_id') !== ($s['target_id'] ?? null)
                     || ! $db->table($t['targets'])->where('id', RowValues::colNullableStr($row, 'target_id'))->where('canonical_origin', $s['origin_value'] ?? '')->exists())) {
                     $eligible = false;
                 }
@@ -75,6 +78,26 @@ final readonly class HealthRepository
                     && (($s['purpose'] ?? null) !== 'probe' || RowValues::colNullableStr($row, 'probe_token') !== ($s['probe_token'] ?? null)
                         || $probeUntil === null || new DateTimeImmutable($probeUntil) <= $now)) {
                     $eligible = false;
+                }
+                if ($scope === HealthScope::Profile) {
+                    $versions = $s['catalog_versions'] ?? [];
+                    $profile = $s['profile_id'] ?? '';
+                    $route = $s['route_id'] ?? '';
+                    $target = $s['target_id'] ?? '';
+                    $eligible = $eligible && $probeOwned && $row->state === 'half_open' && $row->profile_id === $profile
+                        && $db->table($t['route_profiles'])->where('id', $profile)->where('tenant_key', $fact->tenant->value)
+                            ->whereNull('retired_at')->where('revision', $versions['profile:'.$profile] ?? -1)->exists()
+                        && $db->table($t['route_profile_members'])->where('tenant_key', $fact->tenant->value)->where('profile_id', $profile)
+                            ->where('route_owner_tenant_key', $owner)->where('route_id', $route)->exists()
+                        && $db->table($t['routes'])->where('id', $route)->where('tenant_key', $owner)->where('enabled', true)
+                            ->whereNull('retired_at')->where('revision', $versions['route:'.$route] ?? -1)->exists()
+                        && $db->table($t['targets'])->where('id', $target)->where('tenant_key', $fact->tenant->value)
+                            ->whereNull('retired_at')->where('revision', $versions['target:'.$target] ?? -1)->exists();
+                    if ($eligible && isset($s['endpoint_id'])) {
+                        $endpoint = $s['endpoint_id'];
+                        $eligible = $db->table($t['endpoints'])->where('id', $endpoint)->where('tenant_key', $owner)
+                            ->whereNull('retired_at')->where('revision', $versions['endpoint:'.$endpoint] ?? -1)->exists();
+                    }
                 }
                 $signal = $signals->forScope($scope);
                 $credVersion = isset($s['credential_version']) ? RowValues::int($s['credential_version']) : 1;
@@ -87,7 +110,7 @@ final readonly class HealthRepository
                 if (! $this->dedup($fact, $key, $epoch, $eligible) || ! $eligible) {
                     continue;
                 }
-                [$sample, $failures, $groups] = $this->window($scope, $key, $epoch, $now, $scope === HealthScope::Target ? $fact->tenant->value : $owner);
+                [$sample, $failures, $groups] = $this->window($scope, $key, $epoch, $now);
                 $probeToken = RowValues::colNullableStr($row, 'probe_token');
                 $snapshot = new HealthSnapshot(
                     new Uuid(RowValues::colStr($row, 'id')),
@@ -137,9 +160,9 @@ final readonly class HealthRepository
     }
 
     /** @return array{0: int, 1: int, 2: int} */
-    private function window(HealthScope $scope, string $key, int $epoch, DateTimeImmutable $now, string $tenant): array
+    private function window(HealthScope $scope, string $key, int $epoch, DateTimeImmutable $now): array
     {
-        if ($scope === HealthScope::Route) {
+        if (in_array($scope, [HealthScope::Route, HealthScope::Profile], true)) {
             return [0, 0, 0];
         }
         $t = PackageSchema::tables($this->scope->connection);
@@ -160,19 +183,6 @@ final readonly class HealthRepository
                 if ($signal !== HealthSignal::Success && is_string($indGroup) && $indGroup !== '') {
                     $groups[$indGroup] = true;
                 }
-            }
-        }
-        $imports = PackageSchema::query($this->scope->connection, 'imported_health_samples')
-            ->where('tenant_key', $tenant)
-            ->where('application_key', $key)->where('health_epoch', $epoch)->where('reducer_allowed', true)
-            ->where('observed_at', '>=', $now->modify('-'.$seconds.' seconds')->format('Y-m-d H:i:s.uP'))->get();
-        foreach ($imports as $row) {
-            $failed = RowValues::colStr($row, 'signal') !== 'success';
-            $attemptId = RowValues::colStr($row, 'attempt_id');
-            $attempts[$attemptId] = ($attempts[$attemptId] ?? false) || $failed;
-            $indGroup = RowValues::colNullableStr($row, 'independence_group');
-            if ($failed && $indGroup !== null && $indGroup !== '') {
-                $groups[$indGroup] = true;
             }
         }
         $sample = count($attempts);

@@ -50,10 +50,13 @@ final readonly class ReviewedProbe
         $epochs = [];
         foreach (HealthScope::cases() as $scope) {
             $query = PackageSchema::query($this->scope->connection, $scope->value)->where('tenant_key', $tenant->value);
-            if ($scope !== HealthScope::Target) {
+            if ($scope === HealthScope::Profile) {
+                $query->where('profile_id', $profileId->value);
+            }
+            if (in_array($scope, [HealthScope::Route, HealthScope::RouteTarget], true)) {
                 $query->where('route_id', $routeId->value);
             }
-            if ($scope !== HealthScope::Route) {
+            if (in_array($scope, [HealthScope::Target, HealthScope::RouteTarget], true)) {
                 $query->where('target_id', $targetId->value);
             }
             $row = $query->first(['id', 'health_epoch', 'state_version']) ?? throw new CatalogConflict('Health is not materialized.');

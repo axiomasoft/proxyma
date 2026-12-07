@@ -69,14 +69,21 @@ class ProxymaSettingsSection
                         : TextInput::make('item')->regex('/^[a-z0-9][a-z0-9_.:-]{0,127}$/D')
                 )->maxItems(256)->defaultItems(0),
             };
-            $components[] = Section::make($key)->statePath('fields.'.$id)->description(
+            $settingTranslationKey = 'proxyma-filament::proxyma.settings.'.$key;
+            $settingLabel = __($settingTranslationKey.'.label');
+            $heading = $settingLabel !== $settingTranslationKey.'.label' ? "{$settingLabel} ({$key})" : $key;
+            $settingHelp = __($settingTranslationKey.'.help');
+            $helpPrefix = $settingHelp !== $settingTranslationKey.'.help' ? $settingHelp.' · ' : '';
+
+            $components[] = Section::make($heading)->statePath('fields.'.$id)->description(
+                $helpPrefix.
                 $descriptor->type->value.' · entity · schema '.$descriptor->schemaVersion.' · '.
-                json_encode($field['value'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).' · '.$field['source'].'@r'.$field['revision'].
-                ' · '.($field['inherited'] ? 'inherited' : 'explicit').' · clamp: '.($field['clamped'] ? 'yes' : 'no').
+                'значение: '.json_encode($field['value'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES).' · '.$field['source'].'@r'.$field['revision'].
+                ' · '.($field['inherited'] ? 'наследуется' : 'задано локально').' · clamp: '.($field['clamped'] ? 'yes' : 'no').
                 ' · bounds: '.($field['minimum'] ?? '—').'..'.($field['maximum'] ?? '—').
                 ' · '.($field['clamped_by'] ?? '').($field['clamped_revision'] === null ? '' : '@r'.$field['clamped_revision']).' · '.$field['reason']
-            )->schema([
-                Select::make('mode')->label('Локальная настройка')->options($modes)->default($initial['fields'][$id]['mode'])->required()->live(),
+            )->compact()->schema([
+                Select::make('mode')->label('Режим')->options($modes)->default($initial['fields'][$id]['mode'])->required()->live(),
                 $value->label('Значение')->default($initial['fields'][$id]['value'])
                     ->visible(static fn (Get $get): bool => $get('mode') === 'set'),
             ])->disabled($readOnly || ! $field['editable']);
