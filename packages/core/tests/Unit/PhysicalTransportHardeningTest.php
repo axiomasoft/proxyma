@@ -410,6 +410,36 @@ it('classifies CONNECT 502/503/504 as ProxyConnect and post-CONNECT-200 origin d
         ->toBe(TransportFailure::Tls);
 });
 
+it('classifies CURLE_SSL_CONNECT_ERROR using CURLINFO_SSL_VERIFYRESULT and keeps cert/pin errors as Tls', function (): void {
+    $scope = transportUnitScope();
+    [$sealer, $directWire] = transportUnitWire($scope, routeKind: RouteKind::Direct);
+    [, $proxyWire] = transportUnitWire($scope, routeKind: RouteKind::Proxy);
+    $transport = new PhysicalHttpTransport($scope, $sealer);
+    $classify = new ReflectionMethod($transport, 'classifyFailure');
+    $state = new CurlTransferState(new ResponseProfile, $scope, 65_536);
+
+    // Peer reset / EOF during TLS handshake (verifyResult === 0) is retryable Connect / ProxyConnect.
+    expect($classify->invoke($transport, $state, $directWire, null, CURLE_SSL_CONNECT_ERROR, 0, 0))
+        ->toBe(TransportFailure::Connect)
+        ->and($classify->invoke($transport, $state, $proxyWire, null, CURLE_SSL_CONNECT_ERROR, 200, 0))
+        ->toBe(TransportFailure::Connect)
+        ->and($classify->invoke($transport, $state, $proxyWire, null, CURLE_SSL_CONNECT_ERROR, 0, 0))
+        ->toBe(TransportFailure::ProxyConnect);
+
+    // Non-zero SSL verify result on CURLE_SSL_CONNECT_ERROR indicates certificate verification failure (Tls).
+    expect($classify->invoke($transport, $state, $directWire, null, CURLE_SSL_CONNECT_ERROR, 0, 20))
+        ->toBe(TransportFailure::Tls)
+        ->and($classify->invoke($transport, $state, $proxyWire, null, CURLE_SSL_CONNECT_ERROR, 200, 18))
+        ->toBe(TransportFailure::Tls);
+
+    // Explicit TLS verification / pinning errors always classify as Tls regardless of verifyResult.
+    $peerVerificationCode = defined('CURLE_PEER_FAILED_VERIFICATION') ? constant('CURLE_PEER_FAILED_VERIFICATION') : 51;
+    foreach ([$peerVerificationCode, CURLE_SSL_CACERT, CURLE_SSL_CACERT_BADFILE, CURLE_SSL_PINNEDPUBKEYNOTMATCH] as $tlsError) {
+        expect($classify->invoke($transport, $state, $directWire, null, $tlsError, 0, 0))
+            ->toBe(TransportFailure::Tls);
+    }
+});
+
 it('preserves download metadata headers, validates compound encodings, and pre-checks maxResponseBytes before inflation', function (): void {
     $scope = transportUnitScope();
 

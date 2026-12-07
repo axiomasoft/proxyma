@@ -34,6 +34,8 @@ use Throwable;
 final readonly class PhysicalHttpTransport implements PhysicalTransport
 {
     // ext-curl не экспортирует часть кодов во всех поддержанных сборках; ABI коды стабильны.
+    private const int CurlPeerFailedVerification = 51;
+
     private const int CurlLoginDenied = 67;
 
     private const int CurlSslIssuerError = 83;
@@ -203,7 +205,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
         $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
         $verifyResult = curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);
-        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus);
+        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus, $verifyResult);
         $bytes = max($state->wireBytes(), (int) $stats['size_download']);
         if ($failure !== null) {
             if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout || $error === CURLE_SSL_CONNECT_ERROR) {
@@ -256,22 +258,28 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         }
     }
 
-    private function classifyFailure(CurlTransferState $state, SealedWire $wire, ?HttpResponseHead $head, int $error, int $proxyStatus): ?TransportFailure
-    {
+    private function classifyFailure(
+        CurlTransferState $state,
+        SealedWire $wire,
+        ?HttpResponseHead $head,
+        int $error,
+        int $proxyStatus,
+        int $sslVerifyResult = 0,
+    ): ?TransportFailure {
         return $state->failure ?? match (true) {
             $state->limit => TransportFailure::ByteLimit,
             $state->readerError !== null => TransportFailure::Protocol,
             $wire->proxy !== null && ($state->status === 407 || $proxyStatus === 407 || $error === self::CurlLoginDenied) => TransportFailure::ProxyAuth,
             in_array($error, [
+                self::CurlPeerFailedVerification,
                 CURLE_SSL_CACERT,
-                CURLE_SSL_CONNECT_ERROR,
                 CURLE_SSL_CACERT_BADFILE,
                 CURLE_SSL_PINNEDPUBKEYNOTMATCH,
                 CURLE_SSL_CERTPROBLEM,
                 CURLE_SSL_CIPHER,
                 self::CurlSslIssuerError,
                 self::CurlSslInvalidCertStatus,
-            ], true) => TransportFailure::Tls,
+            ], true) || ($error === CURLE_SSL_CONNECT_ERROR && $sslVerifyResult !== 0) => TransportFailure::Tls,
             $error === CURLE_OPERATION_TIMEDOUT => TransportFailure::Timeout,
             $error === CURLE_PARTIAL_FILE || ($error !== 0 && $state->status > 0) => TransportFailure::Truncated,
             $error !== 0 && $wire->proxy !== null && $proxyStatus === 200 => TransportFailure::Connect,
