@@ -9,6 +9,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Panel;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -56,6 +57,22 @@ class BindingsPage extends Page
     /** @var array<string, mixed> */
     #[Locked]
     public array $editing = [];
+
+    #[Override]
+    public static function getSlug(?Panel $panel = null): string
+    {
+        $segment = static::$readOnly ? 'policy-inspector' : 'bindings';
+        $prefix = 'proxyma';
+        try {
+            $prefix = $panel !== null
+                ? ProxymaPlugin::current($panel)->getSlugPrefix()
+                : ProxymaPlugin::get()->getSlugPrefix();
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return $prefix !== '' ? "{$prefix}/{$segment}" : $segment;
+    }
 
     #[Override]
     public function getTitle(): string

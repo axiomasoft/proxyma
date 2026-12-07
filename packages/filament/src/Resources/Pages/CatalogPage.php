@@ -9,6 +9,7 @@ use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Panel;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
@@ -66,6 +67,28 @@ abstract class CatalogPage extends Page implements HasTable
 
     #[Locked]
     public int $catalogPage = 1;
+
+    #[Override]
+    public static function getSlug(?Panel $panel = null): string
+    {
+        $segment = match (static::$kind) {
+            'endpoint' => 'endpoints',
+            'route' => 'routes',
+            'profile' => 'profiles',
+            default => static::$kind,
+        };
+
+        $prefix = 'proxyma';
+        try {
+            $prefix = $panel !== null
+                ? ProxymaPlugin::current($panel)->getSlugPrefix()
+                : ProxymaPlugin::get()->getSlugPrefix();
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return $prefix !== '' ? "{$prefix}/{$segment}" : $segment;
+    }
 
     #[Override]
     public static function getNavigationGroup(): string|UnitEnum|null

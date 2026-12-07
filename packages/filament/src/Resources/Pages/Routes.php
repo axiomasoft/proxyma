@@ -23,8 +23,6 @@ class Routes extends CatalogPage
 {
     protected static string $kind = 'route';
 
-    protected static ?string $slug = 'proxyma-routes';
-
     #[Override]
     public function getTitle(): string
     {

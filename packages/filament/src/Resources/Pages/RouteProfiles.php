@@ -22,8 +22,6 @@ class RouteProfiles extends CatalogPage
 {
     protected static string $kind = 'profile';
 
-    protected static ?string $slug = 'proxyma-profiles';
-
     #[Override]
     public function getTitle(): string
     {

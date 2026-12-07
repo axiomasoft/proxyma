@@ -9,6 +9,7 @@ use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Pages\Page;
+use Filament\Panel;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
 use Filament\Tables\Columns\Column;
@@ -57,6 +58,22 @@ abstract class OperationsPage extends Page implements HasTable
 
     /** @var array<string, mixed> */
     public array $data = [];
+
+    #[Override]
+    public static function getSlug(?Panel $panel = null): string
+    {
+        $segment = static::$kind;
+        $prefix = 'proxyma';
+        try {
+            $prefix = $panel !== null
+                ? ProxymaPlugin::current($panel)->getSlugPrefix()
+                : ProxymaPlugin::get()->getSlugPrefix();
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return $prefix !== '' ? "{$prefix}/{$segment}" : $segment;
+    }
 
     #[Override]
     public static function getNavigationGroup(): string|UnitEnum|null

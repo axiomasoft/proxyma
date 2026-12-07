@@ -47,6 +47,8 @@ class ProxymaPlugin implements FilamentPanelPlugin
 
     private string|UnitEnum|null $operationsNavigationGroup = null;
 
+    private string $slugPrefix = 'proxyma';
+
     private bool $withOperations = true;
 
     private bool $withPolicyTools = true;
@@ -185,6 +187,18 @@ class ProxymaPlugin implements FilamentPanelPlugin
     public function getOperationsNavigationGroup(): string|UnitEnum|null
     {
         return $this->operationsNavigationGroup ?? $this->catalogNavigationGroup;
+    }
+
+    public function slugPrefix(string $prefix): static
+    {
+        $this->slugPrefix = trim($prefix, '/');
+
+        return $this;
+    }
+
+    public function getSlugPrefix(): string
+    {
+        return $this->slugPrefix;
     }
 
     public function withOperations(bool $enabled = true): static

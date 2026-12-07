@@ -30,8 +30,6 @@ class Endpoints extends CatalogPage
 {
     protected static string $kind = 'endpoint';
 
-    protected static ?string $slug = 'proxyma-endpoints';
-
     /** @var array<string, mixed> */
     public array $credentialData = [];
 
