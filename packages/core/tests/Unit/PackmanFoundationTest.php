@@ -92,6 +92,12 @@ abstract class PackmanFoundationTestCase extends PackageTestCase
             ProxymaFilamentServiceProvider::class,
         ];
     }
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+        $app['config']->set('database.default', 'pgsql');
+    }
 }
 
 uses(PackmanFoundationTestCase::class);

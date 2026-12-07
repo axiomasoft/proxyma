@@ -165,6 +165,7 @@ abstract class PackmanSlotExtensionsTestCase extends PackageTestCase
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);
+        $app['config']->set('database.default', 'pgsql');
         $app['config']->set('packman.plugins', [FixtureSlotConsumerPlugin::class]);
         $app['config']->set('proxyma.extensions', [
             'route_strategies' => ['slot.strategy'],

@@ -43,6 +43,7 @@ abstract class ProxymaHostRegistrationTestCase extends PackageTestCase
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);
+        $app['config']->set('database.default', 'pgsql');
         $app['config']->set('proxyma.table_prefix', $this->prefix);
         $app['config']->set('proxyma.connection', 'sqlite');
         if ($this->disabled) {
@@ -142,7 +143,7 @@ it('keeps deferred diagnostic queries on their owning host after another host bo
 
 it('uses the owning host for plugin metadata and SQL after another application boots', function (): void {
     $first = $this->app;
-    $firstDb = $first['db']->connection();
+    $firstDb = $first['db']->connection('sqlite');
     $firstDb->statement('create table first_endpoints (id integer)');
     $firstDb->statement('insert into first_endpoints values (19)');
     $firstPlugin = $first->make(ProxymaCorePlugin::class);
@@ -151,7 +152,7 @@ it('uses the owning host for plugin metadata and SQL after another application b
     try {
         $this->prefix = 'second_';
         $second = $this->createApplication();
-        $secondDb = $second['db']->connection();
+        $secondDb = $second['db']->connection('sqlite');
         $secondDb->statement('create table second_endpoints (id integer)');
         $secondDb->statement('insert into second_endpoints values (71)');
 
