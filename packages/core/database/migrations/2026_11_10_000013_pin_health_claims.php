@@ -16,10 +16,6 @@ return new class extends ProxymaMigration
         $health = PackageSchema::table('route_health', $this->db());
         $endpoints = PackageSchema::table('endpoints', $this->db());
         $routes = PackageSchema::table('routes', $this->db());
-        $audit = PackageSchema::table('audit_events', $this->db());
-        $db->statement("ALTER TABLE {$audit} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN
-            ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads','budgets','route_health','route_target_health','target_health'))");
         $db->statement("CREATE TABLE {$claims} (
             id uuid PRIMARY KEY, tenant_key text COLLATE \"C\" NOT NULL,
             operation_id uuid NOT NULL, route_id uuid NOT NULL, target_id uuid NOT NULL,
@@ -41,14 +37,10 @@ return new class extends ProxymaMigration
     public function down(): void
     {
         $db = $this->db();
-        $p = PackageSchema::prefix($this->db());
         $audit = PackageSchema::table('audit_events', $this->db());
         if ($db->table($audit)->whereIn('entity_type', ['route_health', 'route_target_health', 'target_health'])->exists()) {
             throw new LogicException('Health audit history prevents rollback.');
         }
-        $db->statement("ALTER TABLE {$audit} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN
-            ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads','budgets'))");
         $db->statement('DROP TABLE '.PackageSchema::table('probe_claims', $this->db()));
         $db->statement('ALTER TABLE '.PackageSchema::table('route_health', $this->db()).' DROP COLUMN credential_endpoint_id, DROP COLUMN credential_version');
     }

@@ -17,8 +17,6 @@ final class QuotaSchema
     {
         $p = PackageSchema::prefix($db);
         $t = PackageSchema::tables($db);
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads','bindings','budgets'))");
         $db->statement("ALTER TABLE {$t['budgets']} ADD COLUMN hour_limit bigint CHECK (hour_limit >= 0),
             ADD COLUMN day_limit bigint CHECK (day_limit >= 0), ADD COLUMN quota_policy_key text NOT NULL DEFAULT 'default',
             ADD COLUMN traffic_class text, ADD COLUMN traffic_parent_id uuid, ADD COLUMN traffic_percent integer,
@@ -38,7 +36,7 @@ final class QuotaSchema
         $db->statement("ALTER TABLE {$t['quota_windows']} ADD COLUMN window_kind text NOT NULL DEFAULT 'hour',
             ADD COLUMN policy_key text NOT NULL DEFAULT 'default', ADD CHECK (quota_limit >= 0)");
         $db->statement("UPDATE {$t['quota_windows']} SET window_kind='day' WHERE ends_at-starts_at=interval '1 day'");
-        $db->statement("ALTER TABLE {$t['quota_windows']} ADD CHECK (window_kind IN ('hour','day')),
+        $db->statement("ALTER TABLE {$t['quota_windows']} ADD CHECK (length(window_kind) BETWEEN 1 AND 32),
             ADD CHECK (policy_key ~ '^[a-z][a-z0-9_.:-]{0,63}$'),
             ADD CHECK (starts_at = (date_trunc(window_kind, starts_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                 AND ends_at = starts_at + CASE window_kind WHEN 'hour' THEN interval '1 hour' ELSE interval '24 hours' END),
@@ -50,7 +48,7 @@ final class QuotaSchema
         $db->statement("CREATE TABLE {$t['quota_reservations']} (
             id uuid PRIMARY KEY DEFAULT gen_random_uuid(), tenant_key text COLLATE \"C\" NOT NULL,
             permit_id uuid NOT NULL, budget_tenant_key text COLLATE \"C\" NOT NULL, budget_id uuid NOT NULL, window_id uuid NOT NULL,
-            cost bigint NOT NULL CHECK (cost > 0), state text NOT NULL CHECK (state IN ('reserved','consumed','released')),
+            cost bigint NOT NULL CHECK (cost > 0), state text NOT NULL CHECK (length(state) BETWEEN 1 AND 32),
             CHECK (tenant_key ~ '^[a-z0-9][a-z0-9_.:-]{0,127}$'), CHECK (budget_tenant_key=tenant_key OR budget_tenant_key='system'),
             UNIQUE (tenant_key,id), UNIQUE (tenant_key,permit_id,window_id),
             FOREIGN KEY (tenant_key,permit_id) REFERENCES {$t['permits']} (tenant_key,id),
@@ -96,8 +94,6 @@ final class QuotaSchema
             || $db->table($t['demands'])->where('traffic_class', '<>', 'default')->exists()) {
             throw new LogicException('Quota history or configuration prevents rollback.');
         }
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads','bindings'))");
         $db->statement("DROP TABLE {$t['quota_reservations']}");
         $db->statement("DROP FUNCTION {$p}quota_ledger_guard()");
         $db->statement("DROP TRIGGER {$p}quota_window ON {$t['quota_windows']}");

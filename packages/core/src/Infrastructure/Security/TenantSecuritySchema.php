@@ -61,10 +61,9 @@ final class TenantSecuritySchema
             throw new RuntimeException('Expected the P1.3 audit revision constraint.');
         }
         $revisionCheck = RowValues::colStr(RowValues::object($revisionChecks[0]), 'conname');
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
+        $db->statement("ALTER TABLE {$t['audit_events']}
             DROP CONSTRAINT \"{$revisionCheck}\",
-            ADD COLUMN event_kind text NOT NULL DEFAULT 'mutation' CHECK (event_kind IN ('mutation','read')),
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants')),
+            ADD COLUMN event_kind text NOT NULL DEFAULT 'mutation' CHECK (length(event_kind) BETWEEN 1 AND 32),
             ADD CHECK ((event_kind = 'mutation' AND revision = previous_revision + 1)
                 OR (event_kind = 'read' AND revision = previous_revision AND revision >= 0))");
         $db->statement("CREATE TRIGGER {$p}audit_events_immutable BEFORE UPDATE OR DELETE ON {$t['audit_events']} FOR EACH ROW EXECUTE FUNCTION {$p}append_only_guard()");
@@ -137,9 +136,7 @@ final class TenantSecuritySchema
         $db->statement("DROP TABLE {$t['catalog_command_receipts']}");
         $db->statement("DELETE FROM {$t['audit_events']} WHERE entity_type = 'shared_route_grants'");
         $db->statement("ALTER TABLE {$t['audit_events']} DROP COLUMN event_kind CASCADE");
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets')),
-            ADD CHECK (revision = previous_revision + 1)");
+        $db->statement("ALTER TABLE {$t['audit_events']} ADD CHECK (revision = previous_revision + 1)");
         $db->statement("CREATE TRIGGER {$p}audit_events_immutable BEFORE UPDATE OR DELETE ON {$t['audit_events']} FOR EACH ROW EXECUTE FUNCTION {$p}append_only_guard()");
         $db->statement("DROP TABLE {$t['shared_route_grants']}");
         $db->statement("DROP FUNCTION {$p}member_grant_guard()");

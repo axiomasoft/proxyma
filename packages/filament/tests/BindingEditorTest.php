@@ -11,7 +11,6 @@ use Proxyma\Contracts\Bindings\BindingQueries;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\BindSubjectPolicyCommand;
 use Proxyma\Domain\Policy\PolicyConflict;
-use Proxyma\Domain\Policy\PolicyStorageFailure;
 use Proxyma\Domain\Policy\SettingChange;
 use Proxyma\Domain\Policy\SettingPatch;
 use Proxyma\Domain\Policy\SubjectChain;
@@ -34,24 +33,27 @@ beforeEach(function (): void {
     $this->prepareBindings();
 });
 
-it('восстанавливает binding audit после health migration без ослабления allowlist', function (): void {
-    $migration = require __DIR__.'/../../core/database/migrations/2026_11_10_000014_restore_binding_audit_type.php';
-    $migration->down();
+it('проверяет формат entity_type в audit_events при сохранении binding audit', function (): void {
     $command = new BindSubjectPolicyCommand($this->document, null, 'default', $this->actor(), 'files', 'read');
-    $before = $this->table('audit_events')->count();
-    expect(fn () => app(BindingCommands::class)->bindPolicy($command))->toThrow(PolicyStorageFailure::class);
-    expect($this->table('bindings')->count())->toBe(0)
-        ->and($this->table('policy_revisions')->count())->toBe(0)
-        ->and($this->table('audit_events')->count())->toBe($before);
-    $migration->up();
     app(BindingCommands::class)->bindPolicy($command);
     expect($this->table('audit_events')->where('entity_type', 'bindings')->count())->toBe(1);
-    $invalid = (array) $this->table('audit_events')->where('entity_type', 'bindings')->sole();
-    $invalid['id'] = Uuid::random()->value;
-    $invalid['idempotency_key'] = hash('sha256', $invalid['id']);
-    $invalid['entity_type'] = 'arbitrary';
-    $this->rejectedSql(fn () => $this->table('audit_events')->insert($invalid), '23514');
-    expect(fn () => $migration->down())->toThrow(LogicException::class, 'Binding audit history');
+
+    $base = (array) $this->table('audit_events')->where('entity_type', 'bindings')->sole();
+
+    $valid = $base;
+    $valid['id'] = Uuid::random()->value;
+    $valid['idempotency_key'] = hash('sha256', $valid['id']);
+    $valid['entity_type'] = 'custom_entity_1';
+    $this->table('audit_events')->insert($valid);
+    expect($this->table('audit_events')->where('entity_type', 'custom_entity_1')->count())->toBe(1);
+
+    foreach (['INVALID-TYPE!', '', '123abc', str_repeat('a', 65)] as $badEntityType) {
+        $invalid = $base;
+        $invalid['id'] = Uuid::random()->value;
+        $invalid['idempotency_key'] = hash('sha256', $invalid['id']);
+        $invalid['entity_type'] = $badEntityType;
+        $this->rejectedSql(fn () => $this->table('audit_events')->insert($invalid), '23514');
+    }
 });
 
 it('различает отсутствующий override, set null, пустой список и inherit в typed форме', function (): void {

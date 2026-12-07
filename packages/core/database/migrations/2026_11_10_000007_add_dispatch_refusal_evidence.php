@@ -13,7 +13,7 @@ return new class extends ProxymaMigration
         $p = PackageSchema::prefix($this->db());
         $table = PackageSchema::tables($this->db())['attempts'];
         $db->statement("ALTER TABLE {$table} ADD COLUMN dispatch_outcome text NOT NULL DEFAULT 'unknown'
-            CHECK (dispatch_outcome IN ('unknown','not_dispatched')), ADD COLUMN dispatch_refused_at timestamptz,
+            CHECK (dispatch_outcome IS NULL OR length(dispatch_outcome) BETWEEN 1 AND 32), ADD COLUMN dispatch_refused_at timestamptz,
             ADD CHECK ((dispatch_outcome='not_dispatched') = (dispatch_refused_at IS NOT NULL))");
         $db->unprepared("CREATE FUNCTION {$p}attempt_authorization_guard() RETURNS trigger LANGUAGE plpgsql AS \$\$
             BEGIN

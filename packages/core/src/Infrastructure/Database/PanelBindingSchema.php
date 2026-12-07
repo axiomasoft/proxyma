@@ -27,8 +27,6 @@ final class PanelBindingSchema
         $db->statement("ALTER TABLE {$t['bindings']} DROP CONSTRAINT {$p}binding_scope_unique,
             DROP COLUMN panel_key, DROP COLUMN slot_key, DROP COLUMN policy_key,
             ADD CONSTRAINT {$p}binding_legacy_unique UNIQUE (tenant_key, subject_type, subject_id)");
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads'))");
     }
 
     public static function up(Connection $db): void
@@ -63,7 +61,5 @@ final class PanelBindingSchema
             FROM {$table} b JOIN {$t['policy_heads']} h ON h.tenant_key = b.tenant_key AND h.id = b.head_id");
         $db->statement("CREATE TRIGGER {$p}binding_revisions_immutable BEFORE UPDATE OR DELETE ON {$history}
             FOR EACH ROW EXECUTE FUNCTION {$p}append_only_guard()");
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants','policy_heads','bindings'))");
     }
 }
