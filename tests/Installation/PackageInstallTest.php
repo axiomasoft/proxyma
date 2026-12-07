@@ -113,6 +113,12 @@ SQL;
         $artisan('config:clear');
         $environment['PROXYMA_INSTALL_DB_PORT'] = $port;
         $cache();
+        $expectedMigrations = array_map(
+            static fn (string $path): string => basename($path, '.php'),
+            glob($runtime.'/vendor/axiomasoft/proxyma-core/database/migrations/*.php') ?: [],
+        );
+        sort($expectedMigrations);
+        expect($expectedMigrations)->not->toBe([]);
         $previous = null;
         for ($fresh = 0; $fresh < 2; $fresh++) {
             $db->exec('CREATE SCHEMA '.$schema);
@@ -123,7 +129,7 @@ SQL;
             $migrate();
             $after = $inspect('schema');
             expect($after['postgres'])->toBe($postgresVersion)->and($after['doctor']['healthy'])->toBeTrue()
-                ->and($after['doctor']['network_io'])->toBeFalse()->and($after['migrations'])->toHaveCount(15);
+                ->and($after['doctor']['network_io'])->toBeFalse()->and($after['migrations'])->toBe($expectedMigrations);
             $state = $snapshot();
             expect($state)->not->toBe([]);
             $migrate();

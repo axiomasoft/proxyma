@@ -187,6 +187,29 @@ it('refusal после latestStart не возвращает charge и не ра
     expect(fn () => $this->claims->activate($candidate))->toThrow(LogicException::class);
 })->with([true, false]);
 
+it('проверяет nullable dispatch_outcome, invariant timestamp и rollback guard для custom outcome', function (): void {
+    [$permit, $input, $wire] = $this->prepareClaim();
+    $this->claims->claim($permit, $input, $wire);
+    $migration = require dirname(__DIR__, 2).'/database/migrations/2026_11_10_000007_add_dispatch_refusal_evidence.php';
+
+    $this->rejectedSql(fn () => $this->table('attempts')->update([
+        'dispatch_outcome' => null,
+        'dispatch_refused_at' => $this->db->raw('clock_timestamp()'),
+    ]));
+    $this->rejectedSql(fn () => $this->table('attempts')->update([
+        'dispatch_outcome' => 'not_dispatched',
+        'dispatch_refused_at' => null,
+    ]));
+
+    $this->table('attempts')->update(['dispatch_outcome' => null, 'dispatch_refused_at' => null]);
+    expect($this->table('attempts')->value('dispatch_outcome'))->toBeNull()
+        ->and($this->table('attempts')->value('dispatch_refused_at'))->toBeNull();
+
+    $this->table('attempts')->update(['dispatch_outcome' => 'dispatched', 'dispatch_refused_at' => null]);
+    expect($this->table('attempts')->value('dispatch_outcome'))->toBe('dispatched');
+    expect(fn () => $migration->down())->toThrow(LogicException::class, 'Dispatch refusal history prevents rollback.');
+});
+
 it('полный fingerprint не допускает иной route, credential, pinned address или TLS', function (string $change): void {
     $this->proxyClaimFixture();
     [$permit, $input, $wire] = $this->prepareClaim();

@@ -12,9 +12,9 @@ return new class extends ProxymaMigration
         $db = $this->db();
         $p = PackageSchema::prefix($this->db());
         $table = PackageSchema::tables($this->db())['attempts'];
-        $db->statement("ALTER TABLE {$table} ADD COLUMN dispatch_outcome text NOT NULL DEFAULT 'unknown'
+        $db->statement("ALTER TABLE {$table} ADD COLUMN dispatch_outcome text DEFAULT 'unknown'
             CHECK (dispatch_outcome IS NULL OR length(dispatch_outcome) BETWEEN 1 AND 32), ADD COLUMN dispatch_refused_at timestamptz,
-            ADD CHECK ((dispatch_outcome='not_dispatched') = (dispatch_refused_at IS NOT NULL))");
+            ADD CHECK ((dispatch_outcome IS NOT DISTINCT FROM 'not_dispatched') = (dispatch_refused_at IS NOT NULL))");
         $db->unprepared("CREATE FUNCTION {$p}attempt_authorization_guard() RETURNS trigger LANGUAGE plpgsql AS \$\$
             BEGIN
                 IF ROW(NEW.id, NEW.tenant_key, NEW.operation_id, NEW.permit_id, NEW.physical_attempt_id, NEW.wire_fingerprint,
@@ -36,7 +36,10 @@ return new class extends ProxymaMigration
         $db = $this->db();
         $p = PackageSchema::prefix($this->db());
         $table = PackageSchema::tables($this->db())['attempts'];
-        if ($db->table($table)->whereNotNull('dispatch_refused_at')->exists()) {
+        if ($db->table($table)
+            ->whereNotNull('dispatch_refused_at')
+            ->orWhereRaw("dispatch_outcome IS DISTINCT FROM 'unknown'")
+            ->exists()) {
             throw new LogicException('Dispatch refusal history prevents rollback.');
         }
         $db->statement("ALTER TABLE {$table} DROP COLUMN dispatch_outcome, DROP COLUMN dispatch_refused_at");

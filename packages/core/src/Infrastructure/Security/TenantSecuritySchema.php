@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Proxyma\Infrastructure\Security;
 
 use Illuminate\Database\Connection;
+use LogicException;
 use Packman\Attributes\Internal;
 use Proxyma\Infrastructure\Audit\CatalogAudit;
 use Proxyma\Infrastructure\Database\PackageSchema;
@@ -125,6 +126,9 @@ final class TenantSecuritySchema
     {
         $p = PackageSchema::prefix($db);
         $t = PackageSchema::tables($db);
+        if ($db->table($t['audit_events'])->where('entity_type', 'policy_heads')->exists()) {
+            throw new LogicException('Policy audit history prevents rollback.');
+        }
         // Rollback предназначен для isolated reinstall: shared memberships отсутствуют в старой схеме.
         $db->statement("DROP TRIGGER {$p}member_grant ON {$t['route_profile_members']}");
         $db->statement("DELETE FROM {$t['route_profile_members']} WHERE shared_grant_id IS NOT NULL");
