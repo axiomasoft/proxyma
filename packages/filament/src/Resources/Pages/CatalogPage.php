@@ -4,13 +4,23 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Resources\Pages;
 
+use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
+use Filament\Notifications\Notification;
 use Filament\Pages\Page;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Table;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Livewire\Attributes\Locked;
+use Override;
 use Packman\Attributes\Api;
 use Packman\Attributes\Internal;
 use Packman\Filament\Concerns\Authorization\AuthorizesPage;
@@ -26,15 +36,17 @@ use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Filament\Actions\SaveCatalog;
 use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Contracts\CatalogExtension;
+use Proxyma\Filament\ProxymaPlugin;
+use Throwable;
 use UnitEnum;
 
 /** @property-read Schema $form */
 #[Api(since: '1.0')]
-abstract class CatalogPage extends Page
+abstract class CatalogPage extends Page implements HasTable
 {
     use AuthorizesPage;
-
-    protected static string|UnitEnum|null $navigationGroup = 'Proxyma';
+    use InteractsWithTable;
 
     protected string $view = 'proxyma-filament::catalog';
 
@@ -54,6 +66,43 @@ abstract class CatalogPage extends Page
 
     #[Locked]
     public int $catalogPage = 1;
+
+    #[Override]
+    public static function getNavigationGroup(): string|UnitEnum|null
+    {
+        try {
+            $group = ProxymaPlugin::get()->getNavigationGroup();
+            if ($group !== null) {
+                return $group;
+            }
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return __('proxyma-filament::proxyma.navigation.catalog_group');
+    }
+
+    #[Override]
+    public static function getNavigationIcon(): string|BackedEnum|null
+    {
+        return match (static::$kind) {
+            'endpoint' => 'heroicon-o-server-stack',
+            'route' => 'heroicon-o-arrows-right-left',
+            'profile' => 'heroicon-o-squares-2x2',
+            default => 'heroicon-o-globe-alt',
+        };
+    }
+
+    #[Override]
+    public static function getNavigationSort(): ?int
+    {
+        return match (static::$kind) {
+            'endpoint' => 10,
+            'route' => 20,
+            'profile' => 30,
+            default => 50,
+        };
+    }
 
     #[Internal]
     public static function allowsDomainAccess(): bool
@@ -80,7 +129,8 @@ abstract class CatalogPage extends Page
         $this->revision = 0;
         $this->authorityVersion = app(CatalogMutationFence::class)->version();
         $this->resetErrorBag();
-        $this->form->fill($this->defaults() + ['reason' => '']);
+        $extraDefaults = $this->catalogExtension()->defaultFormData(static::$kind);
+        $this->form->fill($this->defaults() + $extraDefaults + ['reason' => '']);
     }
 
     public function changePage(int $page): void
@@ -105,16 +155,70 @@ abstract class CatalogPage extends Page
     {
         $this->guardWrite();
         try {
-            $value = app(SaveCatalog::class)->save(static::$kind, $this->recordId, $this->revision, $this->form->getState(), $this->authorityVersion);
+            $state = $this->form->getState();
+            $value = app(SaveCatalog::class)->save(static::$kind, $this->recordId, $this->revision, $state, $this->authorityVersion);
+            $this->catalogExtension()->afterSave(static::$kind, $value, $state);
             $this->revision = $value->revision;
             $this->data['reason'] = '';
+            $this->resetTable();
+            Notification::make()
+                ->title(__('proxyma-filament::proxyma.common.saved'))
+                ->success()
+                ->send();
         } catch (CatalogConflict) {
-            throw ValidationException::withMessages(['data' => 'Данные изменены другим оператором. Перезагрузите запись.']);
+            throw ValidationException::withMessages(['data' => __('proxyma-filament::proxyma.common.conflict')]);
         } catch (CatalogNotFound) {
             abort(404);
         } catch (AuthorizationDenied) {
             abort(403);
         }
+    }
+
+    public function table(Table $table): Table
+    {
+        $columns = [
+            ...$this->tableColumns(),
+            ...$this->catalogExtension()->extraTableColumns(static::$kind),
+        ];
+
+        $actions = [
+            Action::make('editRecord')
+                ->label(__('proxyma-filament::proxyma.common.edit'))
+                ->icon('heroicon-o-pencil-square')
+                ->color('gray')
+                ->action(function (array $record): void {
+                    $this->edit((string) $record['id']);
+                }),
+            ...$this->tableRecordActions(),
+        ];
+
+        return $table
+            ->records(fn (?string $search, int $page, int $recordsPerPage): Paginator => app(CatalogBrowser::class)->page(
+                static::$kind,
+                page: $page,
+                search: (string) ($search ?? ''),
+                perPage: $recordsPerPage,
+            ))
+            ->columns($columns)
+            ->recordActions($actions)
+            ->searchable()
+            ->paginated([10, 25, 50])
+            ->defaultPaginationPageOption(25)
+            ->emptyStateHeading($this->emptyStateHeading())
+            ->striped();
+    }
+
+    /** @return array<Action> */
+    #[Override]
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('newRecordAction')
+                ->label($this->createActionLabel())
+                ->icon('heroicon-o-plus')
+                ->visible(fn (): bool => $this->canSave())
+                ->action(fn () => $this->newRecord()),
+        ];
     }
 
     protected function guardWrite(string $operation = 'upsert'): void
@@ -148,14 +252,80 @@ abstract class CatalogPage extends Page
 
     protected function reason(): Textarea
     {
-        return Textarea::make('reason')->label('Причина изменения')->required()->maxLength(512);
+        return Textarea::make('reason')
+            ->label(__('proxyma-filament::proxyma.common.reason'))
+            ->placeholder(__('proxyma-filament::proxyma.common.reason_placeholder'))
+            ->rows(2)
+            ->required()
+            ->maxLength(512)
+            ->columnSpanFull();
+    }
+
+    protected function catalogExtension(): CatalogExtension
+    {
+        return app(CatalogExtension::class);
+    }
+
+    /** @return list<Component> */
+    protected function extraFormComponents(): array
+    {
+        return $this->catalogExtension()->extraFormComponents(static::$kind);
+    }
+
+    /** @return list<Action> */
+    protected function tableRecordActions(): array
+    {
+        return [];
+    }
+
+    protected function formSectionHeading(): string
+    {
+        $pageKey = match (static::$kind) {
+            'endpoint' => 'endpoints',
+            'route' => 'routes',
+            default => 'profiles',
+        };
+
+        return $this->revision > 0
+            ? __('proxyma-filament::proxyma.pages.'.$pageKey.'.edit_heading').' · '.__('proxyma-filament::proxyma.common.revision').' '.$this->revision
+            : __('proxyma-filament::proxyma.pages.'.$pageKey.'.create_heading');
+    }
+
+    protected function createActionLabel(): string
+    {
+        $pageKey = match (static::$kind) {
+            'endpoint' => 'endpoints',
+            'route' => 'routes',
+            default => 'profiles',
+        };
+
+        return __('proxyma-filament::proxyma.pages.'.$pageKey.'.create_action');
+    }
+
+    protected function emptyStateHeading(): string
+    {
+        $pageKey = match (static::$kind) {
+            'endpoint' => 'endpoints',
+            'route' => 'routes',
+            default => 'profiles',
+        };
+
+        return __('proxyma-filament::proxyma.pages.'.$pageKey.'.empty');
     }
 
     /** @return array<string, mixed> */
+    #[Override]
     protected function getViewData(): array
     {
-        return ['records' => app(CatalogBrowser::class)->page(static::$kind, $this->catalogPage)];
+        return [
+            'formHeading' => $this->formSectionHeading(),
+        ];
     }
+
+    /** @return list<Column> */
+    abstract protected function tableColumns(): array;
+
+    abstract public function edit(string $id): void;
 
     /** @return array<string, mixed> */
     abstract protected function defaults(): array;

@@ -4,14 +4,23 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Pages\Operations;
 
+use BackedEnum;
 use Closure;
+use Filament\Actions\Action;
 use Filament\Forms\Components\Textarea;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
 use Filament\Support\Components\Attributes\Unexposed;
+use Filament\Tables\Columns\Column;
+use Filament\Tables\Concerns\InteractsWithTable;
+use Filament\Tables\Contracts\HasTable;
+use Filament\Tables\Filters\BaseFilter;
+use Filament\Tables\Table;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 use Livewire\Attributes\Locked;
+use Override;
 use Packman\Attributes\Api;
 use Packman\Attributes\Internal;
 use Packman\Filament\Concerns\Authorization\AuthorizesPage;
@@ -25,16 +34,17 @@ use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Health\HealthScope;
 use Proxyma\Filament\Internal\FilamentValue;
+use Proxyma\Filament\ProxymaPlugin;
 use Proxyma\Filament\Queries\OperationsQuery;
+use Throwable;
 use UnitEnum;
 
 /** @property-read Schema $form */
 #[Api(since: '1.0')]
-abstract class OperationsPage extends Page
+abstract class OperationsPage extends Page implements HasTable
 {
     use AuthorizesPage;
-
-    protected static string|UnitEnum|null $navigationGroup = 'Proxyma';
+    use InteractsWithTable;
 
     protected static string $kind;
 
@@ -47,6 +57,45 @@ abstract class OperationsPage extends Page
 
     /** @var array<string, mixed> */
     public array $data = [];
+
+    #[Override]
+    public static function getNavigationGroup(): string|UnitEnum|null
+    {
+        try {
+            $group = ProxymaPlugin::get()->getOperationsNavigationGroup();
+            if ($group !== null) {
+                return $group;
+            }
+        } catch (Throwable) {
+            // Standalone Livewire test without registered panel plugin.
+        }
+
+        return __('proxyma-filament::proxyma.navigation.operations_group');
+    }
+
+    #[Override]
+    public static function getNavigationIcon(): string|BackedEnum|null
+    {
+        return match (static::$kind) {
+            'budgets' => 'heroicon-o-scale',
+            'health' => 'heroicon-o-heart',
+            'attempts' => 'heroicon-o-paper-airplane',
+            'audit' => 'heroicon-o-clipboard-document-list',
+            default => 'heroicon-o-wrench-screwdriver',
+        };
+    }
+
+    #[Override]
+    public static function getNavigationSort(): ?int
+    {
+        return match (static::$kind) {
+            'budgets' => 60,
+            'health' => 70,
+            'attempts' => 80,
+            'audit' => 90,
+            default => 100,
+        };
+    }
 
     #[Internal]
     public static function allowsDomainAccess(): bool
@@ -82,9 +131,41 @@ abstract class OperationsPage extends Page
         });
     }
 
+    public function closeEditing(): void
+    {
+        $this->editing = [];
+        $this->resetErrorBag();
+    }
+
     public function form(Schema $schema): Schema
     {
-        return $schema->components([Textarea::make('reason')->label('Причина команды')->required()->maxLength(512)])->statePath('data');
+        return $schema->components([
+            Textarea::make('reason')
+                ->label(__('proxyma-filament::proxyma.common.reason'))
+                ->placeholder(__('proxyma-filament::proxyma.common.reason_placeholder'))
+                ->rows(2)
+                ->required()
+                ->maxLength(512),
+        ])->statePath('data');
+    }
+
+    public function table(Table $table): Table
+    {
+        return $table
+            ->records(fn (array $filters, int $page, int $recordsPerPage): Paginator => app(OperationsQuery::class)->page(
+                static::$kind,
+                page: $page,
+                healthScope: $this->selectedHealthScope(),
+                perPage: $recordsPerPage,
+                scopeFilter: is_string($filters['scope']['value'] ?? null) ? $filters['scope']['value'] : null,
+            ))
+            ->columns($this->tableColumns())
+            ->filters($this->tableFilters())
+            ->recordActions($this->tableRecordActions())
+            ->paginated([10, 25, 50])
+            ->defaultPaginationPageOption(25)
+            ->emptyStateHeading($this->emptyStateHeading())
+            ->striped();
     }
 
     #[Unexposed]
@@ -135,7 +216,7 @@ abstract class OperationsPage extends Page
         } catch (AuthorizationDenied) {
             abort(403);
         } catch (CatalogConflict|AdmissionRejected|InvalidArgumentException) {
-            throw ValidationException::withMessages(['data' => 'Команда отклонена: состояние, область или ревизия изменились. Загрузите данные заново.']);
+            throw ValidationException::withMessages(['data' => __('proxyma-filament::proxyma.common.command_conflict')]);
         }
     }
 
@@ -153,9 +234,23 @@ abstract class OperationsPage extends Page
         return [];
     }
 
-    /** @return array<string, mixed> */
-    protected function getViewData(): array
+    /** @return list<Column> */
+    abstract protected function tableColumns(): array;
+
+    /** @return list<BaseFilter> */
+    protected function tableFilters(): array
     {
-        return ['records' => app(OperationsQuery::class)->page(static::$kind, $this->operationsPage, $this->selectedHealthScope())];
+        return [];
+    }
+
+    /** @return list<Action> */
+    protected function tableRecordActions(): array
+    {
+        return [];
+    }
+
+    protected function emptyStateHeading(): string
+    {
+        return __('proxyma-filament::proxyma.pages.'.static::$kind.'.empty');
     }
 }

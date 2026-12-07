@@ -34,12 +34,16 @@ class OperationsQuery
     }
 
     /** @return Paginator<int, array<string, mixed>> */
-    public function page(string $kind, int $page = 1, HealthScope $healthScope = HealthScope::Route): Paginator
+    public function page(string $kind, int $page = 1, HealthScope $healthScope = HealthScope::Route, int $perPage = 25, ?string $scopeFilter = null): Paginator
     {
         $this->authorize($kind);
         [$table, $columns] = $this->projection($kind, $healthScope);
         $query = $this->query($table);
-        $paginator = $query->orderBy('id')->simplePaginate(25, $columns, 'operationsPage', max(1, min(100000, $page)));
+        if ($kind === 'budgets' && $scopeFilter !== null && $scopeFilter !== '') {
+            $query->where('scope_key', 'like', $scopeFilter.':%');
+        }
+        $perPage = max(1, min(100, $perPage));
+        $paginator = $query->orderBy('id')->simplePaginate($perPage, $columns, 'operationsPage', max(1, min(100000, $page)));
         if (! $paginator instanceof Paginator) {
             throw new LogicException('Expected Paginator instance.');
         }

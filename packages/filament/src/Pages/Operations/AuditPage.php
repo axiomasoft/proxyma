@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Pages\Operations;
 
+use Filament\Tables\Columns\TextColumn;
+use Override;
 use Packman\Attributes\Api;
 
 #[Api(since: '1.0')]
@@ -13,5 +15,62 @@ class AuditPage extends OperationsPage
 
     protected static string $kind = 'audit';
 
-    protected static ?string $navigationLabel = 'Аудит';
+    #[Override]
+    public function getTitle(): string
+    {
+        return __('proxyma-filament::proxyma.pages.audit.title');
+    }
+
+    #[Override]
+    public static function getNavigationLabel(): string
+    {
+        return __('proxyma-filament::proxyma.pages.audit.navigation');
+    }
+
+    #[Override]
+    public function getSubheading(): ?string
+    {
+        return __('proxyma-filament::proxyma.pages.audit.description');
+    }
+
+    protected function tableColumns(): array
+    {
+        return [
+            TextColumn::make('created_at')
+                ->label('Время')
+                ->fontFamily('mono')
+                ->size('xs'),
+            TextColumn::make('ability')
+                ->label('Операция')
+                ->badge()
+                ->color('info')
+                ->fontFamily('mono'),
+            TextColumn::make('entity_type')
+                ->label('Сущность')
+                ->formatStateUsing(static fn (?string $state, array $record): string => $state.':'.substr((string) ($record['entity_id'] ?? ''), 0, 8))
+                ->tooltip(static fn (array $record): string => ($record['entity_type'] ?? '').':'.($record['entity_id'] ?? ''))
+                ->fontFamily('mono')
+                ->size('xs'),
+            TextColumn::make('revision')
+                ->label('Ревизия')
+                ->formatStateUsing(static fn (mixed $state, array $record): string => 'r'.($record['previous_revision'] ?? 0).' → r'.$state)
+                ->color('gray'),
+            TextColumn::make('actor_type')
+                ->label('Тип исполнителя')
+                ->badge()
+                ->color('gray'),
+            TextColumn::make('actor_id')
+                ->label('Исполнитель (SHA-256)')
+                ->fontFamily('mono')
+                ->size('xs')
+                ->copyable()
+                ->limit(16),
+            TextColumn::make('reason')
+                ->label('Причина (SHA-256)')
+                ->fontFamily('mono')
+                ->size('xs')
+                ->copyable()
+                ->limit(16),
+        ];
+    }
 }

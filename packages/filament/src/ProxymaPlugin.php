@@ -19,6 +19,7 @@ use Proxyma\Filament\Pages\Policy\PolicyInspector;
 use Proxyma\Filament\Resources\Pages\Endpoints;
 use Proxyma\Filament\Resources\Pages\RouteProfiles;
 use Proxyma\Filament\Resources\Pages\Routes;
+use UnitEnum;
 
 /**
  * Filament panel plugin registering Proxyma administration pages and Packman panel enforcement metadata.
@@ -41,6 +42,23 @@ class ProxymaPlugin implements FilamentPanelPlugin
 
     /** @var list<string> */
     private array $abilities = ['view', 'update', 'execute'];
+
+    private string|UnitEnum|null $catalogNavigationGroup = null;
+
+    private string|UnitEnum|null $operationsNavigationGroup = null;
+
+    private bool $withOperations = true;
+
+    private bool $withPolicyTools = true;
+
+    /** @var list<class-string> */
+    private array $disabledPages = [];
+
+    /** @var array<class-string, class-string> */
+    private array $pageOverrides = [];
+
+    /** @var list<class-string>|null */
+    private ?array $explicitPages = null;
 
     public static function make(): static
     {
@@ -145,20 +163,107 @@ class ProxymaPlugin implements FilamentPanelPlugin
         return $this->abilities;
     }
 
+    public function navigationGroup(string|UnitEnum|null $group): static
+    {
+        $this->catalogNavigationGroup = $group;
+
+        return $this;
+    }
+
+    public function getNavigationGroup(): string|UnitEnum|null
+    {
+        return $this->catalogNavigationGroup;
+    }
+
+    public function operationsNavigationGroup(string|UnitEnum|null $group): static
+    {
+        $this->operationsNavigationGroup = $group;
+
+        return $this;
+    }
+
+    public function getOperationsNavigationGroup(): string|UnitEnum|null
+    {
+        return $this->operationsNavigationGroup ?? $this->catalogNavigationGroup;
+    }
+
+    public function withOperations(bool $enabled = true): static
+    {
+        $this->withOperations = $enabled;
+
+        return $this;
+    }
+
+    public function withPolicyTools(bool $enabled = true): static
+    {
+        $this->withPolicyTools = $enabled;
+
+        return $this;
+    }
+
+    /** @param list<class-string> $pages */
+    public function withoutPages(array $pages): static
+    {
+        $this->disabledPages = array_values(array_unique([...$this->disabledPages, ...$pages]));
+
+        return $this;
+    }
+
+    /**
+     * @param  class-string  $basePage
+     * @param  class-string  $customPage
+     */
+    public function overridePage(string $basePage, string $customPage): static
+    {
+        $this->pageOverrides[$basePage] = $customPage;
+
+        return $this;
+    }
+
+    /** @param list<class-string> $pages */
+    public function pages(array $pages): static
+    {
+        $this->explicitPages = $pages;
+
+        return $this;
+    }
+
     #[Override]
     public function register(Panel $panel): void
     {
-        $panel->pages([
+        if ($this->explicitPages !== null) {
+            $panel->pages($this->explicitPages);
+
+            return;
+        }
+
+        $pages = [
             Endpoints::class,
             Routes::class,
             RouteProfiles::class,
-            BindingsPage::class,
-            PolicyInspector::class,
-            BudgetsPage::class,
-            HealthPage::class,
-            AttemptsPage::class,
-            AuditPage::class,
-        ]);
+        ];
+
+        if ($this->withPolicyTools) {
+            $pages[] = BindingsPage::class;
+            $pages[] = PolicyInspector::class;
+        }
+
+        if ($this->withOperations) {
+            $pages[] = BudgetsPage::class;
+            $pages[] = HealthPage::class;
+            $pages[] = AttemptsPage::class;
+            $pages[] = AuditPage::class;
+        }
+
+        $resolved = [];
+        foreach ($pages as $page) {
+            if (in_array($page, $this->disabledPages, true) || in_array($page, $this->exclude['pages'], true)) {
+                continue;
+            }
+            $resolved[] = $this->pageOverrides[$page] ?? $page;
+        }
+
+        $panel->pages($resolved);
     }
 
     #[Override]

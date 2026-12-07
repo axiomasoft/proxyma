@@ -18,6 +18,7 @@ use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\EgressIdentity;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\ProxyProtocol;
+use Proxyma\Domain\Catalog\RetireCatalogEntityCommand;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\RouteProfile;
@@ -99,5 +100,17 @@ class SaveCatalog
         return app(RotateCredentials::class)->handle(new Uuid($id), $context->tenant,
             FilamentValue::nullableStr($credentials['username'] ?? null), $password,
             new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value, $authorityVersion));
+    }
+
+    public function retireEndpoint(string $id, int $revision, string $reason, ?string $authorityVersion = null): Endpoint
+    {
+        $this->authorize('endpoint', $id, 'retire');
+        $context = $this->tenants->resolve();
+
+        return $this->commands->retireEndpoint(new RetireCatalogEntityCommand(
+            new Uuid($id),
+            $context->tenant,
+            new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value, $authorityVersion),
+        ));
     }
 }
