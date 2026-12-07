@@ -11,7 +11,6 @@ use Illuminate\Database\QueryException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\Endpoint;
@@ -41,7 +40,6 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Health\CredentialHolds;
 use Proxyma\Infrastructure\Http\TransportDoctor;
 use Proxyma\Infrastructure\Security\SharedRouteStorage;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 
 #[Api(since: '1.0')]
@@ -244,7 +242,6 @@ final readonly class DatabaseCatalogCommands implements CatalogCommands, SharedR
         // Повторяем только SQL; внешние authorizer/secret/network вызовы остаются вне closure.
         try {
             return $this->db->transaction(function () use ($ability, $table, $id, $tenant, $actor, $expectedRevision, $idempotencyKey, $hash, $changes, $budgets, $members, &$replayed, &$wasCreated): object {
-                (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($this->db, $actor);
                 $t = PackageSchema::tables($this->db);
                 $provisioner = new CatalogProvisioner($this->db);
                 $provisioner->lockCatalog($tenant);

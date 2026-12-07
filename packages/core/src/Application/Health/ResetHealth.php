@@ -8,7 +8,6 @@ use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
 use Proxyma\Application\Catalog\CatalogConflict;
 use Proxyma\Application\Catalog\CatalogInvalidMutation;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Health\HealthScope;
@@ -17,7 +16,6 @@ use Proxyma\Infrastructure\Audit\CatalogAudit;
 use Proxyma\Infrastructure\Database\CatalogProvisioner;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 
 #[Api(since: '1.0')]
@@ -39,7 +37,6 @@ final readonly class ResetHealth
         $db = $this->scope->connection;
 
         return $db->transaction(function () use ($db, $scope, $id, $tenant, $actor, $expectedRevision, $idempotencyKey, $ability, $hash): object {
-            (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($db, $actor);
             $t = PackageSchema::tables($db);
             new CatalogProvisioner($db)->lockCatalog($tenant);
             $receipt = $db->table($t['catalog_command_receipts'])->where('tenant_key', $tenant->value)

@@ -155,7 +155,7 @@ function mtlsSealingFixture(ConnectionScope $scope, string $scheme = 'https', Pr
         egress: new EgressIdentity('egress:gost'),
         endpointRevision: 1,
     );
-    $proxyDest = (new ProxyResolver(new DnsResolver($scope, static fn (): array => ['127.0.0.1'])))->resolve(
+    $proxyDest = (new ProxyResolver(new DnsResolver($scope, static fn (): array => ['127.0.0.1']), [$proxyHost => ['127.0.0.1']]))->resolve(
         new Endpoint($endpointId, $tenant, $proxyProtocol, $proxyHost, $proxyPort, revision: 1),
         1000,
     );

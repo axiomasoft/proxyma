@@ -29,7 +29,6 @@ use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Authorization\CatalogAccess;
 use Proxyma\Application\Catalog\CatalogConflict;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Execution\Uuid;
@@ -142,8 +141,7 @@ abstract class OperationsPage extends Page implements HasTable
         $this->command(function () use ($id): void {
             $row = app(OperationsQuery::class)->find(static::$kind, $id, $this->selectedHealthScope());
             abort_if($row === null, 404);
-            $this->editing = $row + ['tenant' => app(TenantContextResolver::class)->resolve()->tenant->value, 'key' => Uuid::random()->value,
-                'authority_version' => app(CatalogMutationFence::class)->version()];
+            $this->editing = $row + ['tenant' => app(TenantContextResolver::class)->resolve()->tenant->value, 'key' => Uuid::random()->value];
             $this->form->fill($this->editState($row) + ['reason' => '']);
         });
     }
@@ -211,7 +209,6 @@ abstract class OperationsPage extends Page implements HasTable
             FilamentValue::str($state['reason'] ?? null),
             FilamentValue::int($this->editing['revision'] ?? $this->editing['state_version'] ?? null),
             FilamentValue::str($this->editing['key'] ?? null),
-            FilamentValue::nullableStr($this->editing['authority_version'] ?? null),
         );
     }
 

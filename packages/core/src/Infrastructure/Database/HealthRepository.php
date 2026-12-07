@@ -110,7 +110,7 @@ final readonly class HealthRepository
                 if (! $this->dedup($fact, $key, $epoch, $eligible) || ! $eligible) {
                     continue;
                 }
-                [$sample, $failures, $groups] = $this->window($scope, $key, $epoch, $now, in_array($scope, [HealthScope::Target, HealthScope::Profile], true) ? $fact->tenant->value : $owner);
+                [$sample, $failures, $groups] = $this->window($scope, $key, $epoch, $now);
                 $probeToken = RowValues::colNullableStr($row, 'probe_token');
                 $snapshot = new HealthSnapshot(
                     new Uuid(RowValues::colStr($row, 'id')),
@@ -160,7 +160,7 @@ final readonly class HealthRepository
     }
 
     /** @return array{0: int, 1: int, 2: int} */
-    private function window(HealthScope $scope, string $key, int $epoch, DateTimeImmutable $now, string $tenant): array
+    private function window(HealthScope $scope, string $key, int $epoch, DateTimeImmutable $now): array
     {
         if (in_array($scope, [HealthScope::Route, HealthScope::Profile], true)) {
             return [0, 0, 0];
@@ -183,19 +183,6 @@ final readonly class HealthRepository
                 if ($signal !== HealthSignal::Success && is_string($indGroup) && $indGroup !== '') {
                     $groups[$indGroup] = true;
                 }
-            }
-        }
-        $imports = PackageSchema::query($this->scope->connection, 'imported_health_samples')
-            ->where('tenant_key', $tenant)
-            ->where('application_key', $key)->where('health_epoch', $epoch)->where('reducer_allowed', true)
-            ->where('observed_at', '>=', $now->modify('-'.$seconds.' seconds')->format('Y-m-d H:i:s.uP'))->get();
-        foreach ($imports as $row) {
-            $failed = RowValues::colStr($row, 'signal') !== 'success';
-            $attemptId = RowValues::colStr($row, 'attempt_id');
-            $attempts[$attemptId] = ($attempts[$attemptId] ?? false) || $failed;
-            $indGroup = RowValues::colNullableStr($row, 'independence_group');
-            if ($failed && $indGroup !== null && $indGroup !== '') {
-                $groups[$indGroup] = true;
             }
         }
         $sample = count($attempts);

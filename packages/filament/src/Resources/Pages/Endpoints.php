@@ -124,7 +124,6 @@ class Endpoints extends CatalogPage
                             (string) $record['id'],
                             (int) $record['revision'],
                             FilamentValue::str($data['reason'] ?? null),
-                            $this->authorityVersion,
                         );
                         $this->catalogExtension()->afterRetire('endpoint', $retired);
                         if ($this->recordId === (string) $record['id']) {
@@ -234,7 +233,7 @@ class Endpoints extends CatalogPage
             $this->guardWrite('rotate-credentials');
             abort_if($this->revision === 0, 404);
             $state = $this->credentials->getState();
-            $value = app(SaveCatalog::class)->rotate($this->recordId, $this->revision, FilamentValue::str($state['reason'] ?? null), $state, $this->authorityVersion);
+            $value = app(SaveCatalog::class)->rotate($this->recordId, $this->revision, FilamentValue::str($state['reason'] ?? null), $state);
             $this->revision = $value->revision;
             $this->data['credential_status'] = $value->credential === null ? 'Не заданы' : '•••••••• · v'.$value->credential->version;
             $this->resetTable();

@@ -89,6 +89,9 @@ return [
 
     'maintenance' => ['batch_size' => 32, 'retention_seconds' => 2592000],
 
+    // Exact proxy host => list of allowed non-public canonical IP bindings.
+    'private_proxies' => [],
+
     // CA bundle and client mTLS certificate/key paths; private key material is never stored inline in config.
     'tls' => [
         'origin_bundles' => [],

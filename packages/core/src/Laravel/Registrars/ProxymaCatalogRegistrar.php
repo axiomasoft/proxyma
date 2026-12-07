@@ -23,7 +23,6 @@ use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Authorization\Authorizer;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Catalog\CatalogCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Catalog\RouteAccessChecks;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
@@ -38,7 +37,6 @@ use Proxyma\Infrastructure\Secrets\EncryptedSecretStore;
 use Proxyma\Infrastructure\Security\ContainerAuthorizer;
 use Proxyma\Infrastructure\Security\ContainerTenantContextResolver;
 use Proxyma\Infrastructure\Security\DenyAuthorizer;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Infrastructure\Security\UnconfiguredTenantContextResolver;
 use Proxyma\Laravel\Console\DiagnoseCommand;
 use Proxyma\Laravel\Console\DoctorCommand;
@@ -71,7 +69,6 @@ final class ProxymaCatalogRegistrar implements PackageRegistrar
         });
 
         $app->bindIf(Authorizer::class, DenyAuthorizer::class);
-        $app->bindIf(CatalogMutationFence::class, StandaloneCatalogMutationFence::class);
         $app->bindIf(TenantContextResolver::class, UnconfiguredTenantContextResolver::class);
         $app->bind(CatalogAccess::class, static fn (Application $app): CatalogAccess => new CatalogAccess(
             new ContainerTenantContextResolver($app),

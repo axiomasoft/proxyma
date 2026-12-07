@@ -82,10 +82,8 @@ it('enforces public contract and immutable domain boundaries without convenience
         $subNamespace = basename(dirname($file));
         $shortName = basename($file, '.php');
         $className = 'Proxyma\\Contracts\\'.$subNamespace.'\\'.$shortName;
-        $legacyName = 'Proxyma\\Contracts\\'.$shortName;
         $reflection = new ReflectionClass($className);
-        expect($reflection->isInterface())->toBeTrue()
-            ->and(interface_exists($legacyName))->toBeTrue();
+        expect($reflection->isInterface())->toBeTrue();
     }
 
     $outboundClient = new ReflectionClass(OutboundClient::class);

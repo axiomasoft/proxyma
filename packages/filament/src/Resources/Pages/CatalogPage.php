@@ -29,7 +29,6 @@ use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Catalog\CatalogConflict;
 use Proxyma\Application\Catalog\CatalogNotFound;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\Route;
@@ -61,9 +60,6 @@ abstract class CatalogPage extends Page implements HasTable
 
     #[Locked]
     public int $revision = 0;
-
-    #[Locked]
-    public ?string $authorityVersion = null;
 
     #[Locked]
     public int $catalogPage = 1;
@@ -150,7 +146,6 @@ abstract class CatalogPage extends Page implements HasTable
         abort_unless(static::canAccess(), 403);
         $this->recordId = Uuid::random()->value;
         $this->revision = 0;
-        $this->authorityVersion = app(CatalogMutationFence::class)->version();
         $this->resetErrorBag();
         $extraDefaults = $this->catalogExtension()->defaultFormData(static::$kind);
         $this->form->fill($this->defaults() + $extraDefaults + ['reason' => '']);
@@ -179,7 +174,7 @@ abstract class CatalogPage extends Page implements HasTable
         $this->guardWrite();
         try {
             $state = $this->form->getState();
-            $value = app(SaveCatalog::class)->save(static::$kind, $this->recordId, $this->revision, $state, $this->authorityVersion);
+            $value = app(SaveCatalog::class)->save(static::$kind, $this->recordId, $this->revision, $state);
             $this->catalogExtension()->afterSave(static::$kind, $value, $state);
             $this->revision = $value->revision;
             $this->data['reason'] = '';
@@ -264,7 +259,6 @@ abstract class CatalogPage extends Page implements HasTable
             abort_if($value === null || ! $value->tenantKey->equals($tenant), 404);
             $this->recordId = $id;
             $this->revision = $value->revision;
-            $this->authorityVersion = app(CatalogMutationFence::class)->version();
             $this->resetErrorBag();
 
             return $value;

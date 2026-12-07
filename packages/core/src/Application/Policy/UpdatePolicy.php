@@ -8,7 +8,6 @@ use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Contracts\Policy\PolicyCommands;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\InvalidSettingPatch;
@@ -20,7 +19,6 @@ use Proxyma\Domain\Policy\UpdatePolicyCommand;
 use Proxyma\Infrastructure\Audit\CatalogAudit;
 use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 
 #[Api(since: '1.0')]
@@ -50,7 +48,6 @@ final readonly class UpdatePolicy implements PolicyCommands
 
         try {
             $savedRevision = $this->db->transaction(function () use ($command, $patch, $hash): PolicyRevision {
-                (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($this->db, $command->actor);
                 $t = PackageSchema::tables($this->db);
                 $tenant = $command->tenant->value;
                 $this->db->select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['proxyma:policy-set:'.$tenant]);

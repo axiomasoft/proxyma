@@ -42,12 +42,12 @@ class SaveCatalog
     }
 
     /** @param array<string, mixed> $data */
-    public function save(string $kind, string $id, int $revision, array $data, ?string $authorityVersion = null): Endpoint|Route|RouteProfile
+    public function save(string $kind, string $id, int $revision, array $data): Endpoint|Route|RouteProfile
     {
         $this->authorize($kind, $id);
         $context = $this->tenants->resolve();
         $uuid = new Uuid($id);
-        $actor = new CatalogMutationActor($context->actor, FilamentValue::str($data['reason'] ?? null), $revision, Uuid::random()->value, $authorityVersion);
+        $actor = new CatalogMutationActor($context->actor, FilamentValue::str($data['reason'] ?? null), $revision, Uuid::random()->value);
         if ($kind === 'endpoint') {
             $previous = $this->queries->findEndpoint($context->tenant, $uuid);
             if ($revision > 0 && $previous === null) {
@@ -88,7 +88,7 @@ class SaveCatalog
     }
 
     /** @param array<string, mixed> $credentials */
-    public function rotate(string $id, int $revision, string $reason, #[SensitiveParameter] array $credentials, ?string $authorityVersion = null): Endpoint
+    public function rotate(string $id, int $revision, string $reason, #[SensitiveParameter] array $credentials): Endpoint
     {
         $this->authorize('endpoint', $id, 'rotate-credentials');
         $password = FilamentValue::str($credentials['password'] ?? null);
@@ -99,10 +99,10 @@ class SaveCatalog
 
         return app(RotateCredentials::class)->handle(new Uuid($id), $context->tenant,
             FilamentValue::nullableStr($credentials['username'] ?? null), $password,
-            new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value, $authorityVersion));
+            new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value));
     }
 
-    public function retireEndpoint(string $id, int $revision, string $reason, ?string $authorityVersion = null): Endpoint
+    public function retireEndpoint(string $id, int $revision, string $reason): Endpoint
     {
         $this->authorize('endpoint', $id, 'retire');
         $context = $this->tenants->resolve();
@@ -110,7 +110,7 @@ class SaveCatalog
         return $this->commands->retireEndpoint(new RetireCatalogEntityCommand(
             new Uuid($id),
             $context->tenant,
-            new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value, $authorityVersion),
+            new CatalogMutationActor($context->actor, $reason, $revision, Uuid::random()->value),
         ));
     }
 }

@@ -8,7 +8,6 @@ use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\QueryException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Catalog\Endpoint;
@@ -23,7 +22,6 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Health\CredentialHolds;
 use Proxyma\Infrastructure\Secrets\EncryptedSecretStore;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 use SensitiveParameter;
 
@@ -58,7 +56,6 @@ final readonly class RotateCredentials
         $replayed = false;
         try {
             $row = $db->transaction(function () use ($db, $t, $ability, $tenant, $endpointId, $actor, $idempotencyKey, $secret, $hash, $ciphertext, $version, &$replayed): object {
-                (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($db, $actor);
                 new CatalogProvisioner($db)->lockCatalog($tenant);
                 $receipt = $db->table($t['catalog_command_receipts'])->where('tenant_key', $tenant->value)
                     ->where('idempotency_key', CatalogAudit::key($idempotencyKey))->first();

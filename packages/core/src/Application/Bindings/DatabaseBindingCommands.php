@@ -12,7 +12,6 @@ use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\SettingRegistry;
 use Proxyma\Configuration\PolicyOptions;
 use Proxyma\Contracts\Bindings\BindingCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Bindings\BindingIdentity;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\BindSubjectPolicyCommand;
@@ -29,7 +28,6 @@ use Proxyma\Infrastructure\Cache\PolicyResolutionCache;
 use Proxyma\Infrastructure\Database\BindingStorage;
 use Proxyma\Infrastructure\Database\CatalogProvisioner;
 use Proxyma\Infrastructure\Database\PackageSchema;
-use Proxyma\Infrastructure\Security\StandaloneCatalogMutationFence;
 use Proxyma\Internal\Database\RowValues;
 
 #[Api(since: '1.0')]
@@ -87,7 +85,6 @@ final readonly class DatabaseBindingCommands implements BindingCommands
         $hash = hash('sha256', json_encode([$retire ? 'binding.unbind' : 'binding.bind', $command, $this->definitions->fingerprint()], JSON_THROW_ON_ERROR));
         try {
             $result = $this->db->transaction(function () use ($command, $subject, $id, $retire, $patch, $hash, $expectedRevision, $idempotencyKey): SubjectPolicyBinding {
-                (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($this->db, $command->actor);
                 $t = PackageSchema::tables($this->db);
                 $tenant = $subject->tenant->value;
                 if ($command instanceof BindSubjectPolicyCommand && $command->expectedPolicyVersion !== null && ! $subject->tenant->isSystem()) {

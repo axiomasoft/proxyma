@@ -186,6 +186,12 @@
                     },
                     "additionalProperties": false
                 },
+                "private_proxies": {
+                    "type": [
+                        "array",
+                        "object"
+                    ]
+                },
                 "queue": {
                     "type": "object",
                     "properties": {

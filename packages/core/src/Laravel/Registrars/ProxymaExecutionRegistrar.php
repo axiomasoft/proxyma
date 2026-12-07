@@ -98,7 +98,10 @@ final class ProxymaExecutionRegistrar implements PackageRegistrar
         $app->bindIf(DnsResolver::class, static fn (Application $app): DnsResolver => new DnsResolver($app->make(ConnectionScope::class)));
         $app->bindIf(DestinationPolicy::class, static fn (Application $app): DestinationPolicy => new DestinationPolicy($app->make(DnsResolver::class)));
         $app->bindIf(DestinationResolver::class, DestinationPolicy::class);
-        $app->bindIf(ProxyResolver::class, static fn (Application $app): ProxyResolver => new ProxyResolver($app->make(DnsResolver::class)));
+        $app->bindIf(ProxyResolver::class, static fn (Application $app): ProxyResolver => new ProxyResolver(
+            $app->make(DnsResolver::class),
+            $app->make(ProxymaOptions::class)->privateProxies,
+        ));
 
         $app->bindIf(RouteSelector::class, static fn (Application $app): RouteSelector => new RouteSelector(
             $app->make(CandidateSnapshots::class),

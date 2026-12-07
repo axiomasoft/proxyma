@@ -37,7 +37,6 @@ use Proxyma\Application\Panels\PanelSubjects;
 use Proxyma\Application\Policy\SettingRegistry;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Bindings\BindingCommands;
-use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Panels\PanelFormData;
@@ -61,7 +60,6 @@ class BindingEditor
         private BindingCommands $commands,
         private TenantContextResolver $tenants,
         private PanelSubjects $subjects,
-        private ?CatalogMutationFence $fence = null,
     ) {}
 
     public static function fieldId(string $key): string
@@ -83,7 +81,6 @@ class BindingEditor
     {
         $expectedTenant = $this->tenants->resolve()->tenant;
         $resolvedProjection = $projection ?? $this->project($subject, $target, $panel, $slot);
-        $rawAuthority = ($this->fence ?? app(CatalogMutationFence::class))->version();
 
         try {
             $opened = $this->packmanEditor($target, $panel, $resolvedProjection)->open(
@@ -103,8 +100,6 @@ class BindingEditor
             $opened['context'] = Crypt::encryptString(json_encode([
                 'target' => $target->value,
                 'panel' => $panel,
-                'has_authority' => true,
-                'authority_token' => $rawAuthority,
                 'inner' => $opened['context'],
             ], JSON_THROW_ON_ERROR));
         }
@@ -119,7 +114,7 @@ class BindingEditor
      */
     public function save(array $data): void
     {
-        [$target, $panel, $authorityVersion, $innerContext] = self::resolveContextHeader($data['context'] ?? null);
+        [$target, $panel, $innerContext] = self::resolveContextHeader($data['context'] ?? null);
         $expectedTenant = $this->tenants->resolve()->tenant;
         $actor = $this->tenants->resolve()->actor;
 
@@ -170,7 +165,6 @@ class BindingEditor
                     $prepared['reason'],
                     $prepared['revision'],
                     Uuid::random()->value,
-                    $authorityVersion,
                 ),
                 $prepared['panel'],
                 $prepared['slot'],
@@ -338,7 +332,7 @@ class BindingEditor
         return new SubjectNode($subject->tenant->value, $subject->type, $subject->id);
     }
 
-    /** @return array{0: Uuid, 1: string, 2: ?string, 3: string} */
+    /** @return array{0: Uuid, 1: string, 2: string} */
     private static function resolveContextHeader(mixed $ciphertext): array
     {
         if (! is_string($ciphertext) || $ciphertext === '') {
@@ -353,22 +347,16 @@ class BindingEditor
 
         $target = is_array($decoded) ? ($decoded['target'] ?? null) : null;
         $panel = is_array($decoded) ? ($decoded['panel'] ?? null) : null;
-        $hasAuthority = is_array($decoded) ? ($decoded['has_authority'] ?? null) : null;
-        $hasToken = is_array($decoded) && array_key_exists('authority_token', $decoded);
-        $authorityToken = $hasToken ? $decoded['authority_token'] : null;
         $inner = is_array($decoded) ? ($decoded['inner'] ?? null) : null;
 
         if (! is_string($target) || $target === ''
             || ! is_string($panel) || $panel === ''
-            || $hasAuthority !== true
-            || ! $hasToken
-            || ($authorityToken !== null && ! is_string($authorityToken))
             || ! is_string($inner) || $inner === '') {
             throw new AuthorizationDenied;
         }
 
         try {
-            return [new Uuid($target), $panel, $authorityToken, $inner];
+            return [new Uuid($target), $panel, $inner];
         } catch (Throwable) {
             throw new AuthorizationDenied;
         }

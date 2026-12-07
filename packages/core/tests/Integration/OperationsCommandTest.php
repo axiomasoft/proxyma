@@ -95,19 +95,17 @@ function operationsTransport(object $test, bool $fail = false): object
     return $transport;
 }
 
-it('diagnose и explain полностью read-only даже при запрещённой записи PostgreSQL', function (): void {
+it('diagnose полностью read-only даже при запрещённой записи PostgreSQL', function (): void {
     $transport = operationsTransport($this);
     $this->quotaPrepared();
     $before = operationsDatabase($this);
     $this->db->statement('SET default_transaction_read_only=on');
     try {
-        foreach (['proxyma:diagnose', 'proxyma:explain'] as $command) {
-            [$exit, $report] = operationsCall($this, $command, operationsArguments($this));
-            expect($exit)->toBe(0)->and($report['advisory'])->toBeTrue()->and($report['revalidate_on_send'])->toBeTrue()
-                ->and($report['as_of'])->toContain('2030-06-01')->and($report['policy_revision'])->toBeGreaterThan(0)
-                ->and($report['policy_hash'])->toMatch('/^[a-f0-9]{64}$/')->and($report['candidates'])->toHaveCount(1)
-                ->and($report['candidates'][0]['health_epochs'])->not->toBeEmpty()->and($report['fields'])->not->toBeEmpty();
-        }
+        [$exit, $report] = operationsCall($this, 'proxyma:diagnose', operationsArguments($this));
+        expect($exit)->toBe(0)->and($report['advisory'])->toBeTrue()->and($report['revalidate_on_send'])->toBeTrue()
+            ->and($report['as_of'])->toContain('2030-06-01')->and($report['policy_revision'])->toBeGreaterThan(0)
+            ->and($report['policy_hash'])->toMatch('/^[a-f0-9]{64}$/')->and($report['candidates'])->toHaveCount(1)
+            ->and($report['candidates'][0]['health_epochs'])->not->toBeEmpty()->and($report['fields'])->not->toBeEmpty();
         expect(operationsDatabase($this))->toBe($before)->and($transport->sends)->toBe(0);
     } finally {
         $this->db->statement('SET default_transaction_read_only=off');
@@ -120,7 +118,7 @@ it('advisory показывает budget deadline и изменяется пос
     expect($exit)->toBe(0)->and($before['candidates'][0]['budget_ready'])->toBeFalse()
         ->and($before['candidates'][0]['next_eligible_at'])->toContain('10:15:00');
     $this->table('route_health')->update(['state' => 'open', 'open_until' => '2030-06-01T10:20:00Z', 'health_epoch' => 2, 'state_version' => 2]);
-    [, $after] = operationsCall($this, 'proxyma:explain', operationsArguments($this));
+    [, $after] = operationsCall($this, 'proxyma:diagnose', operationsArguments($this));
     expect($after['candidates'][0]['eligible'])->toBeFalse()->and($after['candidates'][0]['exclusions'])->toContain('route_health_unavailable')
         ->and($after['candidates'][0]['health_epochs']['route'])->toBe(2)->and($this->table('permits')->count())->toBe(0);
 });
