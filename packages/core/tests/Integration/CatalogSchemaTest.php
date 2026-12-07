@@ -24,7 +24,7 @@ it('мигрирует независимый core дважды и откаты�
         expect($tables)->toContain($name);
     }
     $this->migrateSchemaSets(['axiomasoft/proxyma-core:proxyma'], 'pgsql');
-    expect($this->db->table('migrations')->count())->toBe(15);
+    expect($this->db->table('migrations')->count())->toBe(12);
     $migration = require dirname(__DIR__, 2).'/database/migrations/2026_11_09_000001_create_pxm_authority_tables.php';
     $this->reconfigureProxyma(['connection' => 'configured-authority']);
     expect($migration->getConnection())->toBe('configured-authority');
@@ -36,6 +36,7 @@ it('мигрирует независимый core дважды и откаты�
     foreach ($this->db->select("SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE contype = 'u' AND connamespace = current_schema()::regnamespace") as $unique) {
         expect($unique->definition)->toContain('tenant_key');
     }
+    $this->db->statement('DROP INDEX IF EXISTS pxm_application_window_idx');
     $this->artisan('migrate:rollback', ['--path' => dirname(__DIR__, 2).'/database/migrations', '--realpath' => true, '--force' => true])->assertExitCode(0);
     expect($this->db->select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))->toHaveCount(1);
     $this->migrateSchemaSets(['axiomasoft/proxyma-core:proxyma'], 'pgsql');
@@ -83,7 +84,7 @@ it('фиксирует canonical scope keys с C collation и документи
     foreach (['pxm_demand_fifo_idx', 'pxm_demand_deadline_idx', 'pxm_operation_deadline_idx', 'pxm_permit_due_idx', 'pxm_permit_operation_idx',
         'pxm_attempt_unknown_idx', 'pxm_budget_lock_idx', 'pxm_reservation_budget_idx', 'pxm_route_health_probe_idx', 'pxm_profile_health_probe_idx',
         'pxm_target_health_probe_idx', 'pxm_route_target_health_probe_idx', 'pxm_route_target_target_idx', 'pxm_route_endpoint_idx', 'pxm_member_route_idx',
-        'pxm_observation_attempt_idx', 'pxm_audit_entity_idx'] as $name) {
+        'pxm_observation_attempt_idx', 'pxm_application_window_idx', 'pxm_audit_entity_idx'] as $name) {
         expect($names)->toContain($name);
     }
     foreach ($indexes as $index) {

@@ -96,7 +96,7 @@ final class PackageSchema
         $create = static function (string $name, string $columns) use ($db, $t, $base): void {
             $db->statement("CREATE TABLE {$t[$name]} ({$base}, {$columns})");
         };
-        $create('endpoints', "protocol text NOT NULL CHECK (protocol IN ('http','https','socks5','socks5h')),
+        $create('endpoints', "protocol text NOT NULL CHECK (length(protocol) BETWEEN 1 AND 32),
             host text NOT NULL CHECK (length(host) BETWEEN 1 AND 253 AND host = lower(host) AND host !~ '[[:space:]]'),
             port integer NOT NULL CHECK (port BETWEEN 1 AND 65535),
             credential_ref text CHECK (octet_length(credential_ref) BETWEEN 1 AND 255 AND credential_ref !~ '[[:space:]]'),
@@ -137,7 +137,7 @@ final class PackageSchema
             owner_id text NOT NULL CHECK (octet_length(owner_id) BETWEEN 1 AND 255),
             owner_token text NOT NULL CHECK (octet_length(owner_token) BETWEEN 1 AND 255),
             owner_generation bigint NOT NULL CHECK (owner_generation >= 1), {$revision},
-            status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','completed','cancelled','expired')),
+            status text NOT NULL DEFAULT 'active' CHECK (length(status) BETWEEN 1 AND 32),
             deadline timestamptz NOT NULL CHECK (isfinite(deadline)), revoked_at timestamptz,
             connect_timeout_ms integer NOT NULL DEFAULT 1000 CHECK (connect_timeout_ms > 0),
             request_timeout_ms integer NOT NULL DEFAULT 10000 CHECK (request_timeout_ms > 0 AND request_timeout_ms >= connect_timeout_ms),
@@ -145,15 +145,15 @@ final class PackageSchema
             authorized_attempts integer NOT NULL DEFAULT 0 CHECK (authorized_attempts BETWEEN 0 AND max_physical_attempts),
             UNIQUE (tenant_key, id, profile_id, target_id), ".$fk('profile_id', 'route_profiles').', '.$fk('target_id', 'targets'));
         $create('demands', "operation_id uuid NOT NULL, profile_id uuid NOT NULL, target_id uuid NOT NULL,
-            purpose text NOT NULL CHECK (purpose IN ('normal','probe')),
-            state text NOT NULL DEFAULT 'active' CHECK (state IN ('active','admitted','completed','cancelled','expired')),
+            purpose text NOT NULL CHECK (length(purpose) BETWEEN 1 AND 32),
+            state text NOT NULL DEFAULT 'active' CHECK (length(state) BETWEEN 1 AND 32),
             sequence bigint GENERATED ALWAYS AS IDENTITY, cost bigint NOT NULL CHECK (cost > 0),
             deadline timestamptz NOT NULL CHECK (isfinite(deadline)),
             FOREIGN KEY (tenant_key, operation_id, profile_id, target_id) REFERENCES {$t['operations']} (tenant_key, id, profile_id, target_id),
             UNIQUE (tenant_key, id, operation_id, target_id)");
         $create('permits', "operation_id uuid NOT NULL, demand_id uuid NOT NULL, route_id uuid NOT NULL, target_id uuid NOT NULL,
             physical_attempt_id uuid NOT NULL, wire_fingerprint text NOT NULL CHECK (wire_fingerprint ~ '^[0-9a-f]{64}$'),
-            state text NOT NULL DEFAULT 'reserved' CHECK (state IN ('reserved','authorized','completed','unknown_after_authorization','cancelled_before_send','expired_before_send')),
+            state text NOT NULL DEFAULT 'reserved' CHECK (length(state) BETWEEN 1 AND 64),
             cost bigint NOT NULL CHECK (cost > 0), not_before timestamptz NOT NULL, expires_at timestamptz NOT NULL,
             authorized_at timestamptz, completed_at timestamptz, claim_id uuid,
             CHECK (isfinite(not_before) AND isfinite(expires_at) AND expires_at > not_before),
@@ -166,7 +166,7 @@ final class PackageSchema
             ".$fk('operation_id', 'operations').', '.$fk('route_id', 'routes').', '.$fk('target_id', 'targets'));
         $create('attempts', "operation_id uuid NOT NULL, permit_id uuid NOT NULL, physical_attempt_id uuid NOT NULL,
             receipt_id uuid, wire_fingerprint text NOT NULL CHECK (wire_fingerprint ~ '^[0-9a-f]{64}$'),
-            status text NOT NULL CHECK (status IN ('authorized','completed','unknown_after_authorization')),
+            status text NOT NULL CHECK (length(status) BETWEEN 1 AND 64),
             authorized_at timestamptz NOT NULL, completed_at timestamptz, snapshot jsonb NOT NULL CHECK (jsonb_typeof(snapshot) = 'object'),
             UNIQUE (tenant_key, operation_id, physical_attempt_id), UNIQUE (tenant_key, receipt_id),
             FOREIGN KEY (tenant_key, permit_id, operation_id, physical_attempt_id) REFERENCES {$t['permits']} (tenant_key, id, operation_id, physical_attempt_id)");
@@ -182,10 +182,10 @@ final class PackageSchema
             spent bigint NOT NULL DEFAULT 0 CHECK (spent >= 0), CHECK (reserved + spent <= quota_limit),
             UNIQUE (tenant_key, budget_id, starts_at), UNIQUE (tenant_key, id, budget_id), '.$fk('budget_id', 'budgets'));
         $create('reservations', "permit_id uuid NOT NULL, budget_id uuid NOT NULL, quota_window_id uuid,
-            cost bigint NOT NULL CHECK (cost > 0), state text NOT NULL CHECK (state IN ('reserved','spent','released')),
+            cost bigint NOT NULL CHECK (cost > 0), state text NOT NULL CHECK (length(state) BETWEEN 1 AND 32),
             UNIQUE (tenant_key, permit_id, budget_id),
             FOREIGN KEY (tenant_key, quota_window_id, budget_id) REFERENCES {$t['quota_windows']} (tenant_key, id, budget_id), ".$fk('permit_id', 'permits').', '.$fk('budget_id', 'budgets'));
-        $health = "state text NOT NULL DEFAULT 'unknown' CHECK (state IN ('unknown','closed','open','half_open')),
+        $health = "state text NOT NULL DEFAULT 'unknown' CHECK (length(state) BETWEEN 1 AND 32),
             health_epoch bigint NOT NULL DEFAULT 1 CHECK (health_epoch >= 1),
             state_version bigint NOT NULL DEFAULT 1 CHECK (state_version >= 1),
             consecutive_failures bigint NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
@@ -194,7 +194,7 @@ final class PackageSchema
             probe_token uuid, probe_until timestamptz, stable_since timestamptz,
             CHECK ((probe_token IS NULL) = (probe_until IS NULL))";
         foreach (['profile_health' => ['profile_id', 'route_profiles'], 'route_health' => ['route_id', 'routes'], 'target_health' => ['target_id', 'targets']] as $name => [$column, $parent]) {
-            $availability = $name === 'target_health' ? ", availability text NOT NULL DEFAULT 'unknown' CHECK (availability IN ('unknown','available','suspect','unavailable'))" : '';
+            $availability = $name === 'target_health' ? ", availability text NOT NULL DEFAULT 'unknown' CHECK (length(availability) BETWEEN 1 AND 32)" : '';
             $create($name, "{$column} uuid NOT NULL, {$health}{$availability}, UNIQUE (tenant_key, {$column}), ".$fk($column, $parent));
         }
         $create('route_target_health', "route_id uuid NOT NULL, target_id uuid NOT NULL, {$health}, UNIQUE (tenant_key, route_id, target_id), ".$fk('route_id', 'routes').', '.$fk('target_id', 'targets'));
@@ -213,7 +213,7 @@ final class PackageSchema
             idempotency_key text COLLATE \"C\" NOT NULL CHECK (idempotency_key ~ '^[!-~]{1,128}$'),
             command_hash text NOT NULL CHECK (command_hash ~ '^[0-9a-f]{64}$'),
             result jsonb NOT NULL CHECK (jsonb_typeof(result) = 'object'),
-            CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets')),
+            CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type ~ '^[a-z][a-z0-9_]{0,63}$'),
             UNIQUE (tenant_key, idempotency_key)");
 
         foreach ([

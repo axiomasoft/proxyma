@@ -18,6 +18,7 @@ use Proxyma\Domain\Execution\OwnerRef;
 use Proxyma\Domain\Execution\PreparedHeaders;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
 use Proxyma\Domain\Execution\ResolvedSecret;
+use Proxyma\Domain\Execution\ResponseProfile;
 use Proxyma\Domain\Execution\RouteSelection;
 use Proxyma\Domain\Execution\SafeUrl;
 use Proxyma\Domain\Execution\Uuid;
@@ -41,10 +42,13 @@ trait PhysicalFixtures
 
     protected function physicalPrepared(string $path = '/ok', string $listener = 'http', ?string $proxyListener = null,
         bool $trustOrigin = true, bool $trustProxy = true, ?string $password = null, ?RequestTimeoutPolicy $timeouts = null,
-        ?string $originBundle = null, bool $pinProxy = true, int $proxyPortOffset = 0): array
+        ?string $originBundle = null, bool $pinProxy = true, int $proxyPortOffset = 0, ?ResponseProfile $responseProfile = null,
+        ?int $originPort = null, ?PreparedHeaders $headers = null): array
     {
         $scope = $this->transactions->scope;
-        $url = new SafeUrl($this->socket->url($path, $listener));
+        $url = new SafeUrl($originPort !== null
+            ? ($listener === 'http' ? 'http' : 'https').'://origin.test:'.$originPort.$path
+            : $this->socket->url($path, $listener));
         $targetId = Uuid::random();
         $target = $this->commands()->upsertTarget(new UpsertTargetCommand($targetId, $this->tenant,
             'wire-'.str_replace('-', '', $targetId->value), $url->origin, 'default', $this->actor()));
@@ -87,7 +91,8 @@ trait PhysicalFixtures
         $operation = new OperationCorrelation($id, new OwnerRef($this->tenant, 'standalone', $id->value, 'fixture-token'), new DateTimeImmutable('+1 minute'), 'wire:'.$id->value);
         $this->operations->create($operation, $this->catalog['profile'], $targetId, $timeouts);
         $request = new WireRequest($id, Uuid::random(), $targetId, 1, 'POST', $url, $timeouts, $operation->deadlineAt,
-            new PreparedHeaders(['Authorization' => 'Bearer fixture-provider-secret', 'X-Fixture' => 'sealed']), WireBody::fromString('sealed-body'));
+            $headers ?? new PreparedHeaders(['Authorization' => 'Bearer fixture-provider-secret', 'X-Fixture' => 'sealed']), WireBody::fromString('sealed-body'),
+            responseProfile: $responseProfile ?? new ResponseProfile);
         $policy = new DestinationPolicy($dns, [$targetId->value => ['origin.test' => ['127.0.0.1']]], [$url->origin->port]);
         $context = new ReflectionClass(ExecutionContext::class)->newInstanceWithoutConstructor();
         $destination = $policy->resolve($url, $context, 500, $target);

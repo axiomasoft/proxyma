@@ -204,8 +204,11 @@ it('ошибки audit и stale revision откатывают head revision и r
     expect((int) $this->table('policy_heads')->value('revision'))->toBe(1)->and($this->table('policy_revisions')->count())->toBe(1)
         ->and($this->table('audit_events')->count())->toBe(1)->and($this->table('catalog_command_receipts')->count())->toBe(1);
     $this->rejectedSql(fn () => $this->table('audit_events')->delete());
-    expect(fn () => $this->artisan('migrate:rollback', ['--path' => dirname(__DIR__, 2).'/database/migrations', '--realpath' => true, '--step' => 13, '--force' => true]))->toThrow(LogicException::class, 'Policy audit history prevents rollback.');
-    expect($this->table('audit_events')->count())->toBe(1)->and($this->table('policy_revisions')->count())->toBe(1);
+    $steps = $this->db->table('migrations')->count();
+    expect(fn () => $this->artisan('migrate:rollback', ['--path' => dirname(__DIR__, 2).'/database/migrations', '--realpath' => true, '--step' => $steps, '--force' => true]))->toThrow(LogicException::class, 'Policy audit history prevents rollback.');
+    expect($this->table('audit_events')->count())->toBe(1)
+        ->and($this->table('policy_revisions')->count())->toBe(1)
+        ->and($this->table('catalog_command_receipts')->count())->toBe(1);
 });
 
 it('две независимые транзакции с одной expected revision дают одну победу и typed conflict', function (): void {

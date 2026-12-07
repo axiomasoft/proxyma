@@ -17,7 +17,7 @@ final class ReservationSchema
         $p = PackageSchema::prefix($db);
         $t = PackageSchema::tables($db);
         $db->statement("ALTER TABLE {$t['operations']} ADD COLUMN purpose text NOT NULL DEFAULT 'ordinary'
-            CHECK (purpose IN ('ordinary','probe','diagnostic')), ADD COLUMN probe_token uuid,
+            CHECK (length(purpose) BETWEEN 1 AND 32), ADD COLUMN probe_token uuid,
             ADD CONSTRAINT {$p}operation_probe_token_check CHECK ((purpose = 'probe') = (probe_token IS NOT NULL))");
         $db->statement("ALTER TABLE {$t['permits']} ADD COLUMN reservation_intent text,
             ADD COLUMN reservation_evidence jsonb NOT NULL DEFAULT '{}', ADD COLUMN reservation_limits jsonb NOT NULL DEFAULT '{}',

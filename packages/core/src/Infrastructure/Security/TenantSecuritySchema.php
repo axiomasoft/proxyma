@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Proxyma\Infrastructure\Security;
 
 use Illuminate\Database\Connection;
+use LogicException;
 use Packman\Attributes\Internal;
 use Proxyma\Infrastructure\Audit\CatalogAudit;
 use Proxyma\Infrastructure\Database\PackageSchema;
@@ -61,10 +62,9 @@ final class TenantSecuritySchema
             throw new RuntimeException('Expected the P1.3 audit revision constraint.');
         }
         $revisionCheck = RowValues::colStr(RowValues::object($revisionChecks[0]), 'conname');
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
+        $db->statement("ALTER TABLE {$t['audit_events']}
             DROP CONSTRAINT \"{$revisionCheck}\",
-            ADD COLUMN event_kind text NOT NULL DEFAULT 'mutation' CHECK (event_kind IN ('mutation','read')),
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets','shared_route_grants')),
+            ADD COLUMN event_kind text NOT NULL DEFAULT 'mutation' CHECK (length(event_kind) BETWEEN 1 AND 32),
             ADD CHECK ((event_kind = 'mutation' AND revision = previous_revision + 1)
                 OR (event_kind = 'read' AND revision = previous_revision AND revision >= 0))");
         $db->statement("CREATE TRIGGER {$p}audit_events_immutable BEFORE UPDATE OR DELETE ON {$t['audit_events']} FOR EACH ROW EXECUTE FUNCTION {$p}append_only_guard()");
@@ -126,6 +126,9 @@ final class TenantSecuritySchema
     {
         $p = PackageSchema::prefix($db);
         $t = PackageSchema::tables($db);
+        if ($db->table($t['audit_events'])->where('entity_type', 'policy_heads')->exists()) {
+            throw new LogicException('Policy audit history prevents rollback.');
+        }
         // Rollback предназначен для isolated reinstall: shared memberships отсутствуют в старой схеме.
         $db->statement("DROP TRIGGER {$p}member_grant ON {$t['route_profile_members']}");
         $db->statement("DELETE FROM {$t['route_profile_members']} WHERE shared_grant_id IS NOT NULL");
@@ -137,9 +140,7 @@ final class TenantSecuritySchema
         $db->statement("DROP TABLE {$t['catalog_command_receipts']}");
         $db->statement("DELETE FROM {$t['audit_events']} WHERE entity_type = 'shared_route_grants'");
         $db->statement("ALTER TABLE {$t['audit_events']} DROP COLUMN event_kind CASCADE");
-        $db->statement("ALTER TABLE {$t['audit_events']} DROP CONSTRAINT {$p}audit_events_entity_type_check,
-            ADD CONSTRAINT {$p}audit_events_entity_type_check CHECK (entity_type IN ('endpoints','routes','route_profiles','targets')),
-            ADD CHECK (revision = previous_revision + 1)");
+        $db->statement("ALTER TABLE {$t['audit_events']} ADD CHECK (revision = previous_revision + 1)");
         $db->statement("CREATE TRIGGER {$p}audit_events_immutable BEFORE UPDATE OR DELETE ON {$t['audit_events']} FOR EACH ROW EXECUTE FUNCTION {$p}append_only_guard()");
         $db->statement("DROP TABLE {$t['shared_route_grants']}");
         $db->statement("DROP FUNCTION {$p}member_grant_guard()");

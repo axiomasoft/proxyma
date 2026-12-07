@@ -16,8 +16,18 @@ final class BinaryBodyArtifact implements ResponseBody
     private bool $closed = false;
 
     /** @param resource $stream */
-    public function __construct(private mixed $stream, private readonly int $length, private readonly ContentHash $hash,
-        private readonly ConnectionScope $scope) {}
+    public function __construct(
+        private mixed $stream,
+        private readonly int $length,
+        private readonly ContentHash $hash,
+        private readonly ConnectionScope $scope,
+        private ?string $cleanupPath = null,
+    ) {}
+
+    public function __destruct()
+    {
+        $this->dispose();
+    }
 
     public function byteLength(): int
     {
@@ -58,9 +68,24 @@ final class BinaryBodyArtifact implements ResponseBody
     public function close(): void
     {
         $this->scope->assertOutsideTransaction();
+        $this->dispose();
+    }
+
+    private function dispose(): void
+    {
         if (! $this->closed) {
             $this->closed = true;
-            fclose($this->stream);
+            if (is_resource($this->stream)) {
+                fclose($this->stream);
+            }
+            if ($this->cleanupPath !== null) {
+                @unlink($this->cleanupPath);
+                $parent = dirname($this->cleanupPath);
+                if (str_starts_with(basename($parent), 'pxm-proc-')) {
+                    @rmdir($parent);
+                }
+                $this->cleanupPath = null;
+            }
         }
     }
 

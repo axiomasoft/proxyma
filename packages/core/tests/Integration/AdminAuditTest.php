@@ -130,8 +130,10 @@ it('read audit проверяет actor tenant revision и не возвраща
 
 it('upgrade установленной P1.3 схемы сохраняет catalog и replay, удаляя snapshots из audit', function (): void {
     $migrationPath = dirname(__DIR__, 2).'/database/migrations';
-    $this->artisan('migrate:rollback', ['--path' => $migrationPath, '--realpath' => true, '--step' => 14, '--force' => true])->assertExitCode(0);
-    expect($this->db->table('migrations')->count())->toBe(1);
+    $rollbackSteps = $this->db->table('migrations')->count() - 1;
+    $this->artisan('migrate:rollback', ['--path' => $migrationPath, '--realpath' => true, '--step' => $rollbackSteps, '--force' => true])->assertExitCode(0);
+    expect($this->db->table('migrations')->count())->toBe(1)
+        ->and($this->db->table('migrations')->value('migration'))->toBe('2026_11_09_000001_create_pxm_authority_tables');
     // 000011 поддерживает roll-forward: P1.3 форму восстанавливаем явно только в fixture.
     $this->db->statement('ALTER TABLE '.(new BudgetRecord)->getTable().' DROP COLUMN IF EXISTS cooldown_until');
     $id = Uuid::random();

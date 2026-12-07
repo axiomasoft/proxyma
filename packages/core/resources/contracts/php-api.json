@@ -16482,6 +16482,15 @@
                             "optional": false,
                             "default": null,
                             "flags": 68
+                        },
+                        {
+                            "name": "cleanupPath",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 4
                         }
                     ],
                     "return": null,
@@ -16495,6 +16504,16 @@
                     "by_reference": false,
                     "parameters": [],
                     "return": "array",
+                    "doc": []
+                },
+                "__destruct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [],
+                    "return": null,
                     "doc": []
                 },
                 "__serialize": {
@@ -34188,6 +34207,42 @@
                         },
                         {
                             "name": "cancelled",
+                            "type": "?Closure",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 4
+                        },
+                        {
+                            "name": "directOnly",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "false",
+                            "flags": 4
+                        },
+                        {
+                            "name": "tempDir",
+                            "type": "?string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 4
+                        },
+                        {
+                            "name": "logger",
+                            "type": "?Psr\\Log\\LoggerInterface",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "null",
+                            "flags": 4
+                        },
+                        {
+                            "name": "onTransportWarning",
                             "type": "?Closure",
                             "by_reference": false,
                             "variadic": false,
