@@ -204,6 +204,7 @@ it('проверяет nullable dispatch_outcome, invariant timestamp и rollbac
     $this->table('attempts')->update(['dispatch_outcome' => null, 'dispatch_refused_at' => null]);
     expect($this->table('attempts')->value('dispatch_outcome'))->toBeNull()
         ->and($this->table('attempts')->value('dispatch_refused_at'))->toBeNull();
+    expect(fn () => $migration->down())->toThrow(LogicException::class, 'Dispatch refusal history prevents rollback.');
 
     $this->table('attempts')->update(['dispatch_outcome' => 'dispatched', 'dispatch_refused_at' => null]);
     expect($this->table('attempts')->value('dispatch_outcome'))->toBe('dispatched');

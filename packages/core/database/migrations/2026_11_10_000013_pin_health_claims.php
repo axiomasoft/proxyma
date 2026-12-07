@@ -38,7 +38,7 @@ return new class extends ProxymaMigration
     {
         $db = $this->db();
         $audit = PackageSchema::table('audit_events', $this->db());
-        if ($db->table($audit)->whereIn('entity_type', ['route_health', 'route_target_health', 'target_health'])->exists()) {
+        if ($db->table($audit)->whereIn('entity_type', ['profile_health', 'route_health', 'route_target_health', 'target_health'])->exists()) {
             throw new LogicException('Health audit history prevents rollback.');
         }
         $db->statement('DROP TABLE '.PackageSchema::table('probe_claims', $this->db()));

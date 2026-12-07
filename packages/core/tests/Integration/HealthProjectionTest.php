@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Database\Connection;
 use Proxyma\Application\Admission\ClaimSend;
+use Proxyma\Application\Health\ResetHealth;
 use Proxyma\Application\Recovery\CompletionCoordinator;
 use Proxyma\Contracts\Execution\LockedCompletionReducer;
 use Proxyma\Domain\Admission\AdmissionRejected;
@@ -28,6 +29,7 @@ use Proxyma\Domain\Health\HealthSignals;
 use Proxyma\Domain\Health\HealthSnapshot;
 use Proxyma\Domain\Health\HealthThresholds;
 use Proxyma\Domain\Health\TargetAvailability;
+use Proxyma\Infrastructure\Audit\CatalogAudit;
 use Proxyma\Tests\Support\CatalogTestCase;
 use Proxyma\Tests\Support\ClaimFixtures;
 use Proxyma\Tests\Support\DemandFixtures;
@@ -299,4 +301,22 @@ it('две pinned independence groups подтверждают target outage б�
         expect($this->table('target_health')->value('availability'))->toBe($i === 0 ? 'suspect' : 'unavailable');
     }
     expect($this->table('target_health')->value('state'))->toBe('open')->and($this->table('route_health')->where('state', 'open')->count())->toBe(0);
+});
+
+it('profile_health audit event блокирует полный rollback и сохраняет audit и receipt', function (): void {
+    $this->commands();
+    $profileHealthId = new Uuid($this->table('profile_health')->value('id'));
+    $actor = $this->actor(1, 'profile-health-reset');
+    $this->app->make(ResetHealth::class)->handle(HealthScope::Profile, $profileHealthId, $this->tenant, $actor);
+
+    $receiptKey = CatalogAudit::key('profile-health-reset');
+    expect($this->table('audit_events')->where('entity_type', 'profile_health')->count())->toBe(1)
+        ->and($this->table('catalog_command_receipts')->where('idempotency_key', $receiptKey)->count())->toBe(1);
+
+    $steps = $this->db->table('migrations')->count();
+    expect(fn () => $this->artisan('migrate:rollback', ['--path' => dirname(__DIR__, 2).'/database/migrations', '--realpath' => true, '--step' => $steps, '--force' => true]))
+        ->toThrow(LogicException::class, 'Health audit history prevents rollback.');
+
+    expect($this->table('audit_events')->where('entity_type', 'profile_health')->count())->toBe(1)
+        ->and($this->table('catalog_command_receipts')->where('idempotency_key', $receiptKey)->count())->toBe(1);
 });
