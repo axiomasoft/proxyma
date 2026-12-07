@@ -43,7 +43,7 @@ trait PhysicalFixtures
     protected function physicalPrepared(string $path = '/ok', string $listener = 'http', ?string $proxyListener = null,
         bool $trustOrigin = true, bool $trustProxy = true, ?string $password = null, ?RequestTimeoutPolicy $timeouts = null,
         ?string $originBundle = null, bool $pinProxy = true, int $proxyPortOffset = 0, ?ResponseProfile $responseProfile = null,
-        ?int $originPort = null): array
+        ?int $originPort = null, ?PreparedHeaders $headers = null): array
     {
         $scope = $this->transactions->scope;
         $url = new SafeUrl($originPort !== null
@@ -91,7 +91,7 @@ trait PhysicalFixtures
         $operation = new OperationCorrelation($id, new OwnerRef($this->tenant, 'standalone', $id->value, 'fixture-token'), new DateTimeImmutable('+1 minute'), 'wire:'.$id->value);
         $this->operations->create($operation, $this->catalog['profile'], $targetId, $timeouts);
         $request = new WireRequest($id, Uuid::random(), $targetId, 1, 'POST', $url, $timeouts, $operation->deadlineAt,
-            new PreparedHeaders(['Authorization' => 'Bearer fixture-provider-secret', 'X-Fixture' => 'sealed']), WireBody::fromString('sealed-body'),
+            $headers ?? new PreparedHeaders(['Authorization' => 'Bearer fixture-provider-secret', 'X-Fixture' => 'sealed']), WireBody::fromString('sealed-body'),
             responseProfile: $responseProfile ?? new ResponseProfile);
         $policy = new DestinationPolicy($dns, [$targetId->value => ['origin.test' => ['127.0.0.1']]], [$url->origin->port]);
         $context = new ReflectionClass(ExecutionContext::class)->newInstanceWithoutConstructor();

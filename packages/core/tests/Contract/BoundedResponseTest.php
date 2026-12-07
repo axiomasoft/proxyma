@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 use Proxyma\Application\Execution\ResponseDecoder;
+use Proxyma\Domain\Execution\BinaryBodyArtifact;
+use Proxyma\Domain\Execution\ContentHash;
 use Proxyma\Domain\Execution\DecodedTextBody;
 use Proxyma\Domain\Execution\ResponseBody;
 use Proxyma\Domain\Execution\ResponseProfile;
@@ -138,7 +140,8 @@ it('пишет несжатый поток без нарезки с pre-check wi
             return (string) stream_get_contents($stream);
         });
         expect($received)->toBe($payload)
-            ->and($capturedUri)->toStartWith($binaryDir.'/pxm-resp-')
+            ->and($capturedUri)->toStartWith($binaryDir.'/pxm-proc-')
+            ->and($capturedUri)->toContain('/pxm-resp-')
             ->and(array_values(array_diff(scandir($binaryDir) ?: [], ['.', '..'])))->toBe([]);
 
         // 4. Ошибка сжатого binary потока освобождает fd и не оставляет мусор в $tempDir.
@@ -162,5 +165,125 @@ it('пишет несжатый поток без нарезки с pre-check wi
                 @rmdir($dir);
             }
         }
+    }
+});
+
+it('передаёт владение fallback temp файлом в BinaryBodyArtifact и удаляет его после close и destruct', function (): void {
+    $dir = sys_get_temp_dir().'/proxyma-fallback-cleanup-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700, true);
+
+    try {
+        // 1. ResponseReader with unlink failure transfers fallback path to BinaryBodyArtifact; close() unlinks after fclose().
+        $reader = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $dir,
+            unlinker: static fn (string $path): bool => false,
+        );
+        $reader->write('binary-payload');
+        $artifact = $reader->finish();
+        $reader->close();
+
+        $entries = array_values(array_diff(scandir($dir) ?: [], ['.', '..']));
+        expect($entries)->toHaveCount(1)
+            ->and($entries[0])->toStartWith('pxm-proc-');
+        $subDir = $dir.'/'.$entries[0];
+        $files = array_values(array_diff(scandir($subDir) ?: [], ['.', '..']));
+        expect($files)->toHaveCount(1);
+        $fallbackFile = $subDir.'/'.$files[0];
+        expect(is_file($fallbackFile))->toBeTrue();
+
+        $artifact->close();
+        expect(is_file($fallbackFile))->toBeFalse()
+            ->and(is_dir($subDir))->toBeFalse()
+            ->and(array_values(array_diff(scandir($dir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 2. __destruct() on BinaryBodyArtifact also unlinks cleanupPath after closing the stream.
+        $manualPath = $dir.'/manual-fallback.bin';
+        file_put_contents($manualPath, 'destruct-test');
+        $stream = fopen($manualPath, 'r+b');
+        expect($stream)->not->toBeFalse();
+        $destructArtifact = new BinaryBodyArtifact($stream, 13, ContentHash::of('destruct-test'), responseScope(), $manualPath);
+        unset($destructArtifact);
+        gc_collect_cycles();
+        expect(is_file($manualPath))->toBeFalse();
+    } finally {
+        foreach (glob($dir.'/pxm-proc-*/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        foreach (glob($dir.'/pxm-proc-*') ?: [] as $sub) {
+            @rmdir($sub);
+        }
+        foreach (glob($dir.'/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
+    }
+});
+
+it('создаёт приватный 0700 каталог и 0600 временный файл независимо от umask и отклоняет сбой chmod до записи', function (): void {
+    $dir = sys_get_temp_dir().'/proxyma-perms-test-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0755, true);
+    $previousUmask = umask(0000);
+
+    try {
+        // 1. Even under umask(0000), private subdir is 0700 and temp file is 0600.
+        $reader = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $dir,
+            unlinker: static fn (string $path): bool => false,
+        );
+        $reader->write('secret-binary');
+        $artifact = $reader->finish();
+        $entries = array_values(array_diff(scandir($dir) ?: [], ['.', '..']));
+        $subDir = $dir.'/'.$entries[0];
+        $files = array_values(array_diff(scandir($subDir) ?: [], ['.', '..']));
+        $filePath = $subDir.'/'.$files[0];
+
+        clearstatcache(true, $subDir);
+        clearstatcache(true, $filePath);
+        expect(fileperms($subDir) & 0777)->toBe(0700)
+            ->and(fileperms($filePath) & 0777)->toBe(0600);
+        $artifact->close();
+        $reader->close();
+
+        // 2. Failure to establish 0700 on subdir aborts before creating or writing any response file.
+        $failDirMode = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $dir,
+            chmodder: static fn (string $path, int $mode): bool => $mode === 0700 ? false : @chmod($path, $mode),
+        );
+        expect(fn () => $failDirMode->write('must-not-write'))->toThrow(LogicException::class, 'private response sink directory');
+        $failDirMode->close();
+        expect(array_values(array_diff(scandir($dir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 3. Failure to establish 0600 on temp file aborts before writing any response bytes and cleans up.
+        $failFileMode = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $dir,
+            chmodder: static fn (string $path, int $mode): bool => $mode === 0600 ? false : @chmod($path, $mode),
+        );
+        expect(fn () => $failFileMode->write('must-not-write'))->toThrow(LogicException::class, 'response sink permissions');
+        $failFileMode->close();
+        expect(array_values(array_diff(scandir($dir) ?: [], ['.', '..'])))->toBe([]);
+    } finally {
+        umask($previousUmask);
+        foreach (glob($dir.'/pxm-proc-*/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        foreach (glob($dir.'/pxm-proc-*') ?: [] as $sub) {
+            @rmdir($sub);
+        }
+        foreach (glob($dir.'/*') ?: [] as $file) {
+            @unlink($file);
+        }
+        @rmdir($dir);
     }
 });

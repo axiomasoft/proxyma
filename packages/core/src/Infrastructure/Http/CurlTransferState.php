@@ -48,6 +48,8 @@ final class CurlTransferState
 
     private int $wireBytes = 0;
 
+    private bool $prereqInvoked = false;
+
     public function __construct(
         private readonly ResponseProfile $responseProfile,
         private readonly ConnectionScope $scope,
@@ -111,6 +113,16 @@ final class CurlTransferState
         }
 
         return 0;
+    }
+
+    public function allowSinglePrereq(): int
+    {
+        if ($this->prereqInvoked) {
+            return defined('CURL_PREREQFUNC_ABORT') ? CURL_PREREQFUNC_ABORT : 1;
+        }
+        $this->prereqInvoked = true;
+
+        return defined('CURL_PREREQFUNC_OK') ? CURL_PREREQFUNC_OK : 0;
     }
 
     public function ensureReader(bool $allowEmptyEncoded = false): ResponseReader

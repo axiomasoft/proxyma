@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Proxyma\Infrastructure\Http;
 
+use Closure;
 use InflateContext;
 use LengthException;
 use LogicException;
@@ -33,11 +34,17 @@ final class ResponseReader
 
     private bool $finished = false;
 
+    /**
+     * @param  (Closure(string): bool)|null  $unlinker
+     * @param  (Closure(string, int): bool)|null  $chmodder
+     */
     public function __construct(
         private readonly ResponseProfile $profile,
         private readonly ConnectionScope $scope,
         string $encoding = '',
         private readonly ?string $tempDir = null,
+        private readonly ?Closure $unlinker = null,
+        private readonly ?Closure $chmodder = null,
     ) {
         $scope->assertOutsideTransaction();
         if ($tempDir !== null && ($tempDir === '' || preg_match('/[\x00-\x1f\x7f]/', $tempDir) === 1)) {
@@ -132,8 +139,10 @@ final class ResponseReader
         $hash = hash_init('sha256');
         hash_update_stream($hash, $stream);
         $this->stream = null;
+        $cleanupPath = $this->tempPath;
+        $this->tempPath = null;
 
-        return new BinaryBodyArtifact($stream, $this->decoded, new ContentHash(hash_final($hash)), $this->scope);
+        return new BinaryBodyArtifact($stream, $this->decoded, new ContentHash(hash_final($hash)), $this->scope, $cleanupPath);
     }
 
     public function wireBytes(): int
@@ -153,6 +162,10 @@ final class ResponseReader
         }
         if (! $this->finished && $this->tempPath !== null) {
             @unlink($this->tempPath);
+            $parent = dirname($this->tempPath);
+            if (str_starts_with(basename($parent), 'pxm-proc-')) {
+                @rmdir($parent);
+            }
             $this->tempPath = null;
         }
         $this->stream = null;
@@ -200,10 +213,29 @@ final class ResponseReader
             throw new LogicException('Cannot create response sink directory.');
         }
         $baseDir = rtrim($this->tempDir, '/\\');
+        $privateDir = null;
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $candidateDir = $baseDir.'/pxm-proc-'.getmypid().'-'.bin2hex(random_bytes(8));
+            if (@mkdir($candidateDir, 0700, false)) {
+                $privateDir = $candidateDir;
+                break;
+            }
+        }
+        if ($privateDir === null || is_link($privateDir) || ! is_dir($privateDir)) {
+            throw new LogicException('Cannot create private response sink directory.');
+        }
+        if (! $this->applyMode($privateDir, 0700) || ! $this->hasExactMode($privateDir, 0700)) {
+            @rmdir($privateDir);
+            throw new LogicException('Cannot secure private response sink directory.');
+        }
+        if (function_exists('posix_geteuid') && @fileowner($privateDir) !== posix_geteuid()) {
+            @rmdir($privateDir);
+            throw new LogicException('Cannot verify private response sink directory ownership.');
+        }
         $stream = null;
         $path = null;
         for ($attempt = 0; $attempt < 5; $attempt++) {
-            $candidate = $baseDir.'/pxm-resp-'.bin2hex(random_bytes(16));
+            $candidate = $privateDir.'/pxm-resp-'.bin2hex(random_bytes(16));
             $opened = @fopen($candidate, 'x+b');
             if ($opened !== false) {
                 $stream = $opened;
@@ -212,14 +244,40 @@ final class ResponseReader
             }
         }
         if ($stream === null || $path === null) {
+            @rmdir($privateDir);
             throw new LogicException('Cannot create response sink.');
         }
-        @chmod($path, 0600);
-        if (! @unlink($path)) {
+        if (! $this->applyMode($path, 0600) || ! $this->hasExactMode($path, 0600)) {
+            fclose($stream);
+            @unlink($path);
+            @rmdir($privateDir);
+            throw new LogicException('Cannot secure response sink permissions.');
+        }
+        $unlinked = $this->unlinker !== null
+            ? ($this->unlinker)($path)
+            : @unlink($path);
+        if ($unlinked) {
+            @rmdir($privateDir);
+        } else {
             $this->tempPath = $path;
         }
         $this->stream = $stream;
 
         return $stream;
+    }
+
+    private function applyMode(string $path, int $mode): bool
+    {
+        return $this->chmodder !== null
+            ? ($this->chmodder)($path, $mode)
+            : @chmod($path, $mode);
+    }
+
+    private function hasExactMode(string $path, int $expectedMode): bool
+    {
+        clearstatcache(true, $path);
+        $perms = @fileperms($path);
+
+        return is_int($perms) && ($perms & 0777) === $expectedMode;
     }
 }

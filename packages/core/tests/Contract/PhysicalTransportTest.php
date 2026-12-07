@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Execution\BinaryBodyArtifact;
+use Proxyma\Domain\Execution\PreparedHeaders;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
 use Proxyma\Domain\Execution\ResponseProfile;
 use Proxyma\Domain\Execution\TransportFailure;
@@ -238,7 +239,8 @@ it('использует tempDir только для binary ответов и н
             return (string) stream_get_contents($stream);
         });
         expect($bytes)->toBe('fixture-response')
-            ->and($uri)->toStartWith($binaryDir.'/pxm-resp-')
+            ->and($uri)->toStartWith($binaryDir.'/pxm-proc-')
+            ->and($uri)->toContain('/pxm-resp-')
             ->and(array_values(array_diff(scandir($binaryDir) ?: [], ['.', '..'])))->toBe([]);
     } finally {
         foreach ([$binaryDir, $textDir, $baseDir] as $dir) {
@@ -340,6 +342,192 @@ PY;
         $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
         expect($stats['requests'])->toBe(4)
             ->and($stats['connections'])->toBe(2);
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->stop(0.2, 9);
+        }
+        @unlink($statsFile);
+    }
+});
+
+it('никогда не повторяет запрос на новом соединении при закрытии переиспользованного keep-alive сокета до ответа', function (): void {
+    $statsFile = sys_get_temp_dir().'/proxyma-no-double-send-'.bin2hex(random_bytes(6)).'.json';
+    $script = <<<'PY'
+import json, socket, sys
+stats_path = sys.argv[1]
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 0))
+srv.listen(8)
+srv.settimeout(5)
+print(srv.getsockname()[1], flush=True)
+
+requests = []
+second_conn_bytes = 0
+
+c1, _ = srv.accept()
+c1.settimeout(3)
+
+def read_http_request(conn):
+    buf = b''
+    while b'\r\n\r\n' not in buf:
+        chunk = conn.recv(4096)
+        if not chunk:
+            return buf
+        buf += chunk
+    headers_part, _, rest = buf.partition(b'\r\n\r\n')
+    cl = 0
+    for h in headers_part.decode('latin1').split('\r\n')[1:]:
+        if h.lower().startswith('content-length:'):
+            cl = int(h.split(':', 1)[1].strip())
+    while len(rest) < cl:
+        chunk = conn.recv(cl - len(rest))
+        if not chunk:
+            break
+        rest += chunk
+    return buf
+
+# 1st request on c1: reply with keep-alive.
+r1 = read_http_request(c1)
+requests.append(r1.split(b'\r\n', 1)[0].decode('latin1'))
+c1.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: keep-alive\r\n\r\nka-1')
+
+# 2nd request on reused c1: read request and immediately close WITHOUT sending response bytes.
+r2 = read_http_request(c1)
+if r2:
+    requests.append(r2.split(b'\r\n', 1)[0].decode('latin1'))
+c1.close()
+
+# If libcurl opens a second connection to retry, verify zero HTTP request bytes are sent on it.
+srv.settimeout(0.5)
+try:
+    c2, _ = srv.accept()
+    c2.settimeout(0.5)
+    try:
+        extra = c2.recv(4096)
+        second_conn_bytes = len(extra)
+    except TimeoutError:
+        pass
+    c2.close()
+except TimeoutError:
+    pass
+
+srv.close()
+with open(stats_path, 'w') as fh:
+    json.dump({'requests': requests, 'second_conn_bytes': second_conn_bytes}, fh)
+PY;
+    $proc = new Process(['python3', '-c', $script, $statsFile]);
+    $proc->setTimeout(10);
+    $proc->start();
+    try {
+        expect($proc->waitUntil(static fn ($type, $out): bool => trim($out) !== ''))->toBeTrue();
+        $port = (int) trim($proc->getOutput());
+
+        $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
+        $pool = (new ReflectionProperty($transport, 'connections'))->getValue($transport);
+
+        $first = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/first', originPort: $port)));
+        expect($first->wasDelivered())->toBeTrue()
+            ->and($first->response?->body->bytes())->toBe('ka-1')
+            ->and($pool->count())->toBe(1);
+
+        $second = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/second', originPort: $port)));
+        expect($second->wasDelivered())->toBeFalse()
+            ->and($second->failure)->toBe(TransportFailure::Connect)
+            ->and($pool->count())->toBe(0);
+
+        $proc->wait();
+        $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
+        expect($stats['requests'])->toBe(['POST /first HTTP/1.1', 'POST /second HTTP/1.1'])
+            ->and($stats['second_conn_bytes'])->toBe(0);
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->stop(0.2, 9);
+        }
+        @unlink($statsFile);
+    }
+});
+
+it('разделяет keep-alive сокеты при смене или удалении Authorization заголовка', function (): void {
+    $statsFile = sys_get_temp_dir().'/proxyma-auth-pool-'.bin2hex(random_bytes(6)).'.json';
+    $script = <<<'PY'
+import json, socket, sys
+stats_path = sys.argv[1]
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 0))
+srv.listen(8)
+srv.settimeout(5)
+print(srv.getsockname()[1], flush=True)
+connections = 0
+requests = 0
+while requests < 3:
+    try:
+        conn, _ = srv.accept()
+    except TimeoutError:
+        break
+    connections += 1
+    conn.settimeout(1)
+    while requests < 3:
+        buf = b''
+        try:
+            while b'\r\n\r\n' not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        except TimeoutError:
+            break
+        if not buf:
+            break
+        headers_part, _, rest = buf.partition(b'\r\n\r\n')
+        cl = 0
+        for h in headers_part.decode('latin1').split('\r\n')[1:]:
+            if h.lower().startswith('content-length:'):
+                cl = int(h.split(':', 1)[1].strip())
+        while len(rest) < cl:
+            chunk = conn.recv(cl - len(rest))
+            if not chunk:
+                break
+            rest += chunk
+        requests += 1
+        conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok')
+    conn.close()
+srv.close()
+with open(stats_path, 'w') as fh:
+    json.dump({'connections': connections, 'requests': requests}, fh)
+PY;
+    $proc = new Process(['python3', '-c', $script, $statsFile]);
+    $proc->setTimeout(10);
+    $proc->start();
+    try {
+        expect($proc->waitUntil(static fn ($type, $out): bool => trim($out) !== ''))->toBeTrue();
+        $port = (int) trim($proc->getOutput());
+
+        $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
+        $r1 = $transport->sendOnce($this->physicalCapability($this->physicalPrepared(
+            '/auth-a',
+            originPort: $port,
+            headers: new PreparedHeaders(['Authorization' => 'Bearer secret-a']),
+        )));
+        $r2 = $transport->sendOnce($this->physicalCapability($this->physicalPrepared(
+            '/auth-b',
+            originPort: $port,
+            headers: new PreparedHeaders(['Authorization' => 'Bearer secret-b']),
+        )));
+        $r3 = $transport->sendOnce($this->physicalCapability($this->physicalPrepared(
+            '/anon',
+            originPort: $port,
+            headers: new PreparedHeaders([]),
+        )));
+        expect($r1->wasDelivered())->toBeTrue()
+            ->and($r2->wasDelivered())->toBeTrue()
+            ->and($r3->wasDelivered())->toBeTrue();
+
+        $proc->wait();
+        $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
+        expect($stats['requests'])->toBe(3)
+            ->and($stats['connections'])->toBe(3);
     } finally {
         if ($proc->isRunning()) {
             $proc->stop(0.2, 9);

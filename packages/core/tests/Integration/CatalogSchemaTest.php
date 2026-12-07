@@ -36,6 +36,7 @@ it('мигрирует независимый core дважды и откаты�
     foreach ($this->db->select("SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE contype = 'u' AND connamespace = current_schema()::regnamespace") as $unique) {
         expect($unique->definition)->toContain('tenant_key');
     }
+    $this->db->statement('DROP INDEX IF EXISTS pxm_application_window_idx');
     $this->artisan('migrate:rollback', ['--path' => dirname(__DIR__, 2).'/database/migrations', '--realpath' => true, '--force' => true])->assertExitCode(0);
     expect($this->db->select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()'))->toHaveCount(1);
     $this->migrateSchemaSets(['axiomasoft/proxyma-core:proxyma'], 'pgsql');

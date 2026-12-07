@@ -84,11 +84,11 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
 
             return AttemptResult::failed(TransportFailure::Cancelled);
         }
-        $this->verifyTrust($wire->tls, $wire->destination->url->origin->scheme === 'https');
-        if ($wire->proxyTls !== null) {
-            $this->verifyTrust($wire->proxyTls, $wire->route->kind === RouteKind::Proxy && $wire->proxy?->endpoint->protocol === ProxyProtocol::Https);
-        }
-        $options = $this->options($wire);
+        $originCaPem = $this->verifyTrust($wire->tls, $wire->destination->url->origin->scheme === 'https');
+        $proxyCaPem = $wire->proxyTls !== null
+            ? $this->verifyTrust($wire->proxyTls, $wire->route->kind === RouteKind::Proxy && $wire->proxy?->endpoint->protocol === ProxyProtocol::Https)
+            : null;
+        $options = $this->options($wire, $originCaPem, $proxyCaPem);
         $curl = curl_init();
         if ($curl === false) {
             throw new LogicException('Unable to initialize physical cURL handle.');
@@ -97,8 +97,18 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         $options[CURLOPT_WRITEFUNCTION] = static fn (CurlHandle $handle, string $chunk): int => $state->writeChunk($chunk);
         $options[CURLOPT_HEADERFUNCTION] = static fn (CurlHandle $handle, string $line): int => $state->writeHeader($line);
         $options[CURLOPT_XFERINFOFUNCTION] = static fn (CurlHandle $handle, int $downloadTotal, int $downloaded, int $uploadTotal, int $uploaded): int => $state->recordProgress($downloaded, $uploaded);
-        $allowReuse = $wire->request->idempotency->allowsAutomaticRetry();
+        if (self::supportsPrereqGuard()) {
+            $options[CURLOPT_PREREQFUNCTION] = static fn (
+                CurlHandle $handle,
+                string $primaryIp,
+                string $localIp,
+                int $primaryPort,
+                int $localPort,
+            ): int => $state->allowSinglePrereq();
+        }
+        $allowReuse = $this->allowsConnectionReuse($wire);
         $poolKey = $this->poolKey($wire);
+        $scopeKey = $this->poolScopeKey($wire);
         $multi = null;
         $added = false;
         $keepAlive = false;
@@ -116,7 +126,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             if ($cancelled) {
                 return AttemptResult::failed(TransportFailure::Cancelled);
             }
-            $multi = $allowReuse ? $this->connections->acquire($poolKey) : curl_multi_init();
+            $multi = $allowReuse ? $this->connections->acquire($poolKey, $scopeKey) : curl_multi_init();
             curl_multi_add_handle($multi, $curl);
             $added = true;
             $this->runMultiLoop($multi, $curl, $wire, $state);
@@ -131,7 +141,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
                     curl_multi_remove_handle($multi, $curl);
                 }
                 if ($allowReuse) {
-                    $this->connections->release($poolKey, $multi, $keepAlive);
+                    $this->connections->release($poolKey, $multi, $keepAlive, $scopeKey);
                 } else {
                     curl_multi_close($multi);
                 }
@@ -272,6 +282,10 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
     {
         try {
             $this->logger?->warning($message, $context);
+        } catch (Throwable) {
+            // Diagnostic hooks must never alter or suppress a classified transport outcome.
+        }
+        try {
             if ($this->onTransportWarning !== null) {
                 ($this->onTransportWarning)($message, $context);
             }
@@ -280,17 +294,48 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         }
     }
 
-    private function poolKey(SealedWire $wire): string
+    private function allowsConnectionReuse(SealedWire $wire): bool
     {
-        $base = $wire->connectionReuseKey();
-        if ($wire->credential === null) {
-            return $base;
+        if (! $wire->request->idempotency->allowsAutomaticRetry()) {
+            return false;
+        }
+        if ($wire->request->body !== null && ! $wire->request->body->isReplayable()) {
+            return false;
         }
 
-        return hash('sha256', $base."\0".hash('sha256', ($wire->credential->username ?? '')."\0".$wire->credential->revealSecret()));
+        return self::supportsPrereqGuard();
     }
 
-    private function verifyTrust(TlsTrustConfiguration $trust, bool $usesTls): void
+    private static function supportsPrereqGuard(): bool
+    {
+        return defined('CURLOPT_PREREQFUNCTION')
+            && defined('CURL_PREREQFUNC_OK')
+            && defined('CURL_PREREQFUNC_ABORT');
+    }
+
+    private function poolKey(SealedWire $wire): string
+    {
+        $parts = [
+            $wire->connectionReuseKey(),
+            $wire->request->headers->digest->hex,
+        ];
+        if ($wire->credential !== null) {
+            $parts[] = hash('sha256', ($wire->credential->username ?? '')."\0".$wire->credential->revealSecret());
+        }
+
+        return hash('sha256', implode("\0", $parts));
+    }
+
+    private function poolScopeKey(SealedWire $wire): string
+    {
+        return hash('sha256', json_encode([
+            $wire->route->tenantKey->value,
+            $wire->route->id->value,
+            $wire->destination->url->origin->value(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    private function verifyTrust(TlsTrustConfiguration $trust, bool $usesTls): ?string
     {
         if ($trust->pinnedCertificateSha256 !== null) {
             throw new LogicException('Certificate pins require a handshake verifier; unsupported pins fail closed.');
@@ -298,15 +343,37 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if (! $usesTls && ($trust->pinnedPublicKeySha256 !== null || $trust->clientCertPath !== null)) {
             throw new LogicException('Public key pinning and client certificates require a TLS connection.');
         }
-        if ($trust->caBundlePath !== null) {
-            if ($trust->caBundleSha256 === null) {
-                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
-            }
-            $actualHash = CaBundleHashCache::shared()->sha256($trust->caBundlePath);
-            if ($actualHash === null || ! hash_equals($trust->caBundleSha256->hex, $actualHash)) {
-                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+        if ($trust->caBundlePath === null) {
+            return null;
+        }
+        if ($trust->caBundleSha256 === null) {
+            throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+        }
+        $entry = CaBundleHashCache::shared()->verifiedBytes($trust->caBundlePath);
+        if ($entry === null || ! hash_equals($trust->caBundleSha256->hex, $entry['sha256'])) {
+            throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+        }
+
+        return $entry['bytes'];
+    }
+
+    /** @return array{int, string} */
+    private function resolveCaBundleOption(TlsTrustConfiguration $trust, ?string $verifiedPem, bool $forProxy): array
+    {
+        if (! $forProxy && defined('CURLOPT_CAINFO_BLOB')) {
+            $pem = $verifiedPem ?? $this->verifyTrust($trust, true);
+            if ($pem !== null) {
+                return [CURLOPT_CAINFO_BLOB, $pem];
             }
         }
+        if ($forProxy && defined('CURLOPT_PROXY_CAINFO_BLOB')) {
+            $pem = $verifiedPem ?? $this->verifyTrust($trust, true);
+            if ($pem !== null) {
+                return [CURLOPT_PROXY_CAINFO_BLOB, $pem];
+            }
+        }
+
+        return [$forProxy ? CURLOPT_PROXY_CAINFO : CURLOPT_CAINFO, $trust->caBundlePath ?? ''];
     }
 
     private function bindClientIdentity(CurlHandle $curl, TlsTrustConfiguration $trust, bool $forProxy): void
@@ -369,7 +436,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
     }
 
     /** @return array<int, mixed> */
-    private function options(SealedWire $wire): array
+    private function options(SealedWire $wire, ?string $originCaPem = null, ?string $proxyCaPem = null): array
     {
         $origin = $wire->destination;
         $host = self::host($origin->originalHost);
@@ -379,7 +446,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         foreach ($wire->request->headers->reveal() as $name => $value) {
             $headers[] = $name.($value === '' ? ';' : ': '.$value);
         }
-        $allowReuse = $wire->request->idempotency->allowsAutomaticRetry();
+        $allowReuse = $this->allowsConnectionReuse($wire);
+        $resolve = ["{$host}:{$port}:{$ip}"];
         $options = [
             CURLOPT_URL => $wire->request->url->reveal(),
             CURLOPT_CUSTOMREQUEST => $wire->request->method,
@@ -394,12 +462,11 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             CURLOPT_NETRC => CURL_NETRC_IGNORED,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
             CURLOPT_REDIR_PROTOCOLS => 0,
-            // Non-idempotent (AmbiguousWrite) requests stay fresh because libcurl silently retries
-            // requests that receive 0-byte EOF on a reused keep-alive connection.
+            // Non-idempotent (AmbiguousWrite) or non-replayable requests stay fresh because
+            // libcurl silently retries requests that receive 0-byte EOF on a reused socket.
             CURLOPT_FRESH_CONNECT => ! $allowReuse,
             CURLOPT_FORBID_REUSE => ! $allowReuse,
             CURLOPT_DNS_CACHE_TIMEOUT => 0,
-            CURLOPT_RESOLVE => ["{$host}:{$port}:{$ip}"],
             CURLOPT_CONNECTTIMEOUT_MS => $wire->request->timeouts->connectTimeoutMs,
             CURLOPT_TIMEOUT_MS => $wire->request->timeouts->totalTimeoutMs,
             CURLOPT_NOSIGNAL => true,
@@ -420,7 +487,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             $options[CURLOPT_POSTFIELDS] = $wire->request->body->bytes();
         }
         if ($wire->tls->caBundlePath !== null) {
-            $options[CURLOPT_CAINFO] = $wire->tls->caBundlePath;
+            [$caOption, $caValue] = $this->resolveCaBundleOption($wire->tls, $originCaPem, false);
+            $options[$caOption] = $caValue;
         }
         if ($wire->tls->pinnedPublicKeySha256 !== null) {
             $options[CURLOPT_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->tls->pinnedPublicKeySha256->hex);
@@ -432,14 +500,26 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             $endpoint = $proxy->endpoint;
             TransportDoctor::assertProtocol($endpoint->protocol);
             $proxyHost = self::host($endpoint->host);
-            $options[CURLOPT_PROXY] = $endpoint->protocol->value.'://'.$proxyHost.':'.$endpoint->port;
+            $proxyIp = self::host($proxy->address);
             $options[CURLOPT_PROXYTYPE] = match ($endpoint->protocol) {
                 ProxyProtocol::Http => CURLPROXY_HTTP,
                 ProxyProtocol::Https => CURLPROXY_HTTPS,
                 ProxyProtocol::Socks5 => CURLPROXY_SOCKS5,
                 ProxyProtocol::Socks5h => throw new LogicException('Remote DNS is forbidden.'),
             };
-            $options[CURLOPT_RESOLVE][] = $proxyHost.':'.$endpoint->port.':'.self::host($proxy->address);
+            if ($endpoint->protocol === ProxyProtocol::Https) {
+                if (strcasecmp($proxyHost, $host) === 0 && $endpoint->port === $port && strcasecmp($proxyIp, $ip) !== 0) {
+                    throw new LogicException('Conflicting sealed origin and HTTPS proxy host:port mappings.');
+                }
+                $options[CURLOPT_PROXY] = $endpoint->protocol->value.'://'.$proxyHost.':'.$endpoint->port;
+                if (strcasecmp($proxyHost, $host) !== 0 || $endpoint->port !== $port) {
+                    $resolve[] = $proxyHost.':'.$endpoint->port.':'.$proxyIp;
+                }
+            } else {
+                // Bind SOCKS5 and plain HTTP proxies directly to their sealed numeric IP so they
+                // never collide with the origin hostname:port inside CURLOPT_RESOLVE.
+                $options[CURLOPT_PROXY] = $endpoint->protocol->value.'://'.$proxyIp.':'.$endpoint->port;
+            }
             $options[CURLOPT_HTTPPROXYTUNNEL] = $origin->url->origin->scheme === 'https';
             if ($origin->url->origin->scheme === 'https' && $endpoint->protocol !== ProxyProtocol::Socks5) {
                 // libcurl requires CURLOPT_CONNECT_TO to pin HTTP CONNECT targets to the locally resolved IP
@@ -451,7 +531,8 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             $options[CURLOPT_PROXY_SSL_VERIFYHOST] = 2;
             if ($wire->proxyTls !== null) {
                 if ($wire->proxyTls->caBundlePath !== null) {
-                    $options[CURLOPT_PROXY_CAINFO] = $wire->proxyTls->caBundlePath;
+                    [$proxyCaOption, $proxyCaValue] = $this->resolveCaBundleOption($wire->proxyTls, $proxyCaPem, true);
+                    $options[$proxyCaOption] = $proxyCaValue;
                 }
                 if ($wire->proxyTls->pinnedPublicKeySha256 !== null) {
                     $options[CURLOPT_PROXY_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->proxyTls->pinnedPublicKeySha256->hex);
@@ -468,6 +549,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
                 $options[CURLOPT_URL] = 'http://'.$ip.':'.$port.($parts['path'] ?? '/').(isset($parts['query']) ? '?'.$parts['query'] : '');
             }
         }
+        $options[CURLOPT_RESOLVE] = $resolve;
 
         return $options;
     }

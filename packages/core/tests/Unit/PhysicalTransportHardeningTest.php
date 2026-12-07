@@ -18,6 +18,7 @@ use Proxyma\Domain\Execution\AuthorizedWireRequest;
 use Proxyma\Domain\Execution\AuthorizedWireSnapshot;
 use Proxyma\Domain\Execution\ClaimCandidate;
 use Proxyma\Domain\Execution\CommitLatch;
+use Proxyma\Domain\Execution\ContentHash;
 use Proxyma\Domain\Execution\DemandPurpose;
 use Proxyma\Domain\Execution\Duration;
 use Proxyma\Domain\Execution\ExecutionContext;
@@ -33,6 +34,7 @@ use Proxyma\Domain\Execution\SealedWire;
 use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\Uuid;
+use Proxyma\Domain\Execution\WireBody;
 use Proxyma\Domain\Execution\WireRequest;
 use Proxyma\Domain\Health\HealthEpochMap;
 use Proxyma\Domain\Policy\SubjectChain;
@@ -44,6 +46,8 @@ use Proxyma\Infrastructure\Http\CurlConnectionPool;
 use Proxyma\Infrastructure\Http\CurlTransferState;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
+use Psr\Log\AbstractLogger;
+use Symfony\Component\Process\Process;
 
 function transportUnitScope(): ConnectionScope
 {
@@ -96,7 +100,7 @@ function transportUnitWire(
             egress: new EgressIdentity('egress:proxy'),
             endpointRevision: 1,
         );
-        $proxyDest = (new ProxyResolver($dns))->resolve(
+        $proxyDest = (new ProxyResolver($dns, ['proxy.test' => ['127.0.0.1']]))->resolve(
             new Endpoint($endpointId, $tenant, $proxyProtocol, 'proxy.test', 8080, revision: 1),
             1000,
         );
@@ -268,7 +272,7 @@ it('rejects empty or control-character tempDir in PhysicalHttpTransport construc
         ->toThrow(LogicException::class, 'temp directory');
 })->with(['', "/tmp/bad\0dir", "/tmp/bad\ndir"]);
 
-it('caches CA bundle SHA-256 by stat metadata, invalidates on mutation, and bounds entries at 32', function (): void {
+it('caches CA bundle SHA-256 by stat metadata, prevents same-second collisions, invalidates on mutation, and bounds entries at 32', function (): void {
     $dir = sys_get_temp_dir().'/proxyma-ca-cache-'.bin2hex(random_bytes(6));
     mkdir($dir, 0700, true);
     $hashCalls = 0;
@@ -279,30 +283,47 @@ it('caches CA bundle SHA-256 by stat metadata, invalidates on mutation, and boun
     });
 
     try {
+        // Same-second equal-length replacement must never serve a stale cached hit.
+        $sameSecond = $dir.'/same-sec.pem';
+        file_put_contents($sameSecond, 'ca-same-v1');
+        expect($cache->sha256($sameSecond))->toBe(hash('sha256', 'ca-same-v1'))
+            ->and($cache->count())->toBe(0);
+        file_put_contents($sameSecond, 'ca-same-v2');
+        expect($cache->sha256($sameSecond))->toBe(hash('sha256', 'ca-same-v2'))
+            ->and($hashCalls)->toBe(2)
+            ->and($cache->verifiedBytes($sameSecond))->toBe([
+                'sha256' => hash('sha256', 'ca-same-v2'),
+                'bytes' => 'ca-same-v2',
+            ]);
+
+        // Aged CA bundle (>= 2 seconds old) is cached across repeated lookups.
         $first = $dir.'/ca-0.pem';
         file_put_contents($first, 'ca-bundle-v1');
+        touch($first, time() - 5);
         $expectedV1 = hash('sha256', 'ca-bundle-v1');
 
         expect($cache->sha256($first))->toBe($expectedV1)
             ->and($cache->sha256($first))->toBe($expectedV1)
-            ->and($hashCalls)->toBe(1)
+            ->and($hashCalls)->toBe(3)
             ->and($cache->count())->toBe(1);
 
         // Changing size invalidates the stat key immediately.
         file_put_contents($first, 'ca-bundle-v2-longer');
+        touch($first, time() - 5);
         $expectedV2 = hash('sha256', 'ca-bundle-v2-longer');
         expect($cache->sha256($first))->toBe($expectedV2)
-            ->and($hashCalls)->toBe(2);
+            ->and($hashCalls)->toBe(4);
 
-        // Changing mtime invalidates even if size matches.
+        // Changing mtime into the future is not served from cache.
         touch($first, time() + 60);
         expect($cache->sha256($first))->toBe($expectedV2)
-            ->and($hashCalls)->toBe(3);
+            ->and($hashCalls)->toBe(5);
 
-        // Filling past 32 distinct files evicts oldest entries so cache stays strictly bounded at 32.
+        // Filling past 32 distinct aged files evicts oldest entries so cache stays strictly bounded at 32.
         for ($i = 1; $i <= 40; $i++) {
             $path = $dir."/ca-{$i}.pem";
             file_put_contents($path, "bundle-{$i}");
+            touch($path, time() - 5);
             expect($cache->sha256($path))->toBe(hash('sha256', "bundle-{$i}"));
         }
         expect($cache->count())->toBe(CaBundleHashCache::MAX_ENTRIES)
@@ -406,4 +427,336 @@ it('preserves download metadata headers, validates compound encodings, and pre-c
     $headState->writeHeader("HTTP/1.1 204 No Content\r\n");
     $headState->writeHeader("Content-Encoding: gzip\r\n");
     expect($headState->ensureReader(allowEmptyEncoded: true)->finish()->bytes())->toBe('');
+});
+
+it('forbids connection reuse for non-replayable bodies and aborts any second prereq attempt', function (): void {
+    $scope = transportUnitScope();
+    [$sealer, $baseWire] = transportUnitWire($scope, idempotency: IdempotencyClass::IdempotentWrite);
+    $nonReplayableReq = new WireRequest(
+        operationId: $baseWire->request->operationId,
+        physicalAttemptId: $baseWire->request->physicalAttemptId,
+        targetId: $baseWire->request->targetId,
+        policyRevision: $baseWire->request->policyRevision,
+        method: 'POST',
+        url: $baseWire->request->url,
+        timeouts: $baseWire->request->timeouts,
+        deadlineAt: $baseWire->request->deadlineAt,
+        headers: $baseWire->request->headers,
+        body: WireBody::fromNonReplayableStream('one-shot-body'),
+        idempotency: IdempotencyClass::IdempotentWrite,
+        purpose: $baseWire->request->purpose,
+        responseProfile: $baseWire->request->responseProfile,
+    );
+    $nonReplayableWire = $sealer->seal($nonReplayableReq, $baseWire->route, $baseWire->destination, $baseWire->tls);
+
+    $transport = new PhysicalHttpTransport($scope, $sealer);
+    $optionsMethod = new ReflectionMethod($transport, 'options');
+    /** @var array<int, mixed> $options */
+    $options = $optionsMethod->invoke($transport, $nonReplayableWire);
+
+    expect($options[CURLOPT_FRESH_CONNECT])->toBeTrue()
+        ->and($options[CURLOPT_FORBID_REUSE])->toBeTrue();
+
+    $state = new CurlTransferState(new ResponseProfile, $scope, 8192);
+    expect($state->allowSinglePrereq())->toBe(CURL_PREREQFUNC_OK)
+        ->and($state->allowSinglePrereq())->toBe(CURL_PREREQFUNC_ABORT);
+});
+
+it('includes PreparedHeaders digest and credential identity in poolKey', function (): void {
+    $scope = transportUnitScope();
+    [$sealer, $baseWire] = transportUnitWire($scope);
+    $transport = new PhysicalHttpTransport($scope, $sealer);
+    $poolKeyMethod = new ReflectionMethod($transport, 'poolKey');
+
+    $withAuthA = new WireRequest(
+        operationId: $baseWire->request->operationId,
+        physicalAttemptId: $baseWire->request->physicalAttemptId,
+        targetId: $baseWire->request->targetId,
+        policyRevision: 1,
+        method: 'GET',
+        url: $baseWire->request->url,
+        timeouts: $baseWire->request->timeouts,
+        deadlineAt: $baseWire->request->deadlineAt,
+        headers: new PreparedHeaders(['Authorization' => 'Bearer token-a']),
+        idempotency: IdempotencyClass::ReadOnly,
+    );
+    $withAuthB = new WireRequest(
+        operationId: $baseWire->request->operationId,
+        physicalAttemptId: $baseWire->request->physicalAttemptId,
+        targetId: $baseWire->request->targetId,
+        policyRevision: 1,
+        method: 'GET',
+        url: $baseWire->request->url,
+        timeouts: $baseWire->request->timeouts,
+        deadlineAt: $baseWire->request->deadlineAt,
+        headers: new PreparedHeaders(['Authorization' => 'Bearer token-b']),
+        idempotency: IdempotencyClass::ReadOnly,
+    );
+    $anonymous = new WireRequest(
+        operationId: $baseWire->request->operationId,
+        physicalAttemptId: $baseWire->request->physicalAttemptId,
+        targetId: $baseWire->request->targetId,
+        policyRevision: 1,
+        method: 'GET',
+        url: $baseWire->request->url,
+        timeouts: $baseWire->request->timeouts,
+        deadlineAt: $baseWire->request->deadlineAt,
+        headers: new PreparedHeaders([]),
+        idempotency: IdempotencyClass::ReadOnly,
+    );
+
+    $wireA = $sealer->seal($withAuthA, $baseWire->route, $baseWire->destination, $baseWire->tls);
+    $wireA2 = $sealer->seal($withAuthA, $baseWire->route, $baseWire->destination, $baseWire->tls);
+    $wireB = $sealer->seal($withAuthB, $baseWire->route, $baseWire->destination, $baseWire->tls);
+    $wireAnon = $sealer->seal($anonymous, $baseWire->route, $baseWire->destination, $baseWire->tls);
+
+    $keyA = $poolKeyMethod->invoke($transport, $wireA);
+    $keyA2 = $poolKeyMethod->invoke($transport, $wireA2);
+    $keyB = $poolKeyMethod->invoke($transport, $wireB);
+    $keyAnon = $poolKeyMethod->invoke($transport, $wireAnon);
+
+    expect($keyA)->toBe($keyA2)
+        ->and($keyA)->not->toBe($keyB)
+        ->and($keyA)->not->toBe($keyAnon)
+        ->and($keyB)->not->toBe($keyAnon);
+});
+
+it('evicts superseded idle handles on scope rotation and discards superseded in-flight handles while keeping unrelated routes', function (): void {
+    $pool = new CurlConnectionPool;
+    try {
+        $routeAGen1 = $pool->acquire('gen-1', 'scope-route-a');
+        $routeAInFlight = $pool->acquire('gen-1', 'scope-route-a');
+        $routeB = $pool->acquire('gen-b', 'scope-route-b');
+
+        $pool->release('gen-1', $routeAGen1, keepAlive: true, scopeKey: 'scope-route-a');
+        $pool->release('gen-b', $routeB, keepAlive: true, scopeKey: 'scope-route-b');
+        expect($pool->count())->toBe(2);
+
+        // Rotating scope-route-a to gen-2 immediately closes & evicts gen-1 idle handle,
+        // while scope-route-b retains its pooled handle.
+        $routeAGen2 = $pool->acquire('gen-2', 'scope-route-a');
+        expect($pool->count())->toBe(1);
+
+        // An in-flight gen-1 handle completing after rotation is discarded, not re-pooled.
+        $pool->release('gen-1', $routeAInFlight, keepAlive: true, scopeKey: 'scope-route-a');
+        expect($pool->count())->toBe(1);
+
+        // Unrelated route still receives its exact pooled handle.
+        expect($pool->acquire('gen-b', 'scope-route-b'))->toBe($routeB)
+            ->and($pool->count())->toBe(0);
+
+        $pool->release('gen-2', $routeAGen2, keepAlive: true, scopeKey: 'scope-route-a');
+        expect($pool->count())->toBe(1);
+    } finally {
+        $pool->closeAll();
+    }
+});
+
+it('binds SOCKS5 proxy by sealed numeric IP without colliding with origin in CURLOPT_RESOLVE', function (): void {
+    $scope = transportUnitScope();
+    $sealer = new WireSealer($scope, str_repeat('k', 32));
+    $tenant = new TenantKey('tenant:socks-collision');
+    $targetId = new Uuid('00000000-0000-4000-8000-000000000201');
+    $endpointId = new Uuid('00000000-0000-4000-8000-000000000202');
+
+    // Origin is shared.test:9090 -> 127.0.0.2; SOCKS5 proxy is ALSO shared.test:9090 -> 127.0.0.1.
+    $url = new SafeUrl('http://shared.test:9090/hello');
+    $originDns = new DnsResolver($scope, static fn (): array => ['127.0.0.2']);
+    $proxyDns = new DnsResolver($scope, static fn (): array => ['127.0.0.1']);
+    $policy = new DestinationPolicy($originDns, [$targetId->value => ['shared.test' => ['127.0.0.2']]], [9090]);
+    $target = new Target($targetId, $tenant, 'shared-target', $url->origin, 'default');
+    $context = new ExecutionContext(
+        operation: new OperationCorrelation(Uuid::random(), new OwnerRef($tenant, 'test', 'owner-1', 'tok-1', 1), new DateTimeImmutable('+1 minute')),
+        subjects: new SubjectChain(new SubjectRef($tenant, 'document', 'unit')),
+        remainingSlice: Duration::milliseconds(5000),
+        monotonicDeadlineNs: hrtime(true) + 5_000_000_000,
+    );
+    $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
+    $route = new Route(new Uuid('00000000-0000-4000-8000-000000000203'), $tenant, 'socks-route', RouteKind::Proxy, $endpointId, true, new EgressIdentity('egress:socks'), endpointRevision: 1);
+
+    $socksProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', 9090, revision: 1), 1000);
+    $request = new WireRequest(
+        operationId: Uuid::random(),
+        physicalAttemptId: Uuid::random(),
+        targetId: $targetId,
+        policyRevision: 1,
+        method: 'GET',
+        url: $url,
+        timeouts: new RequestTimeoutPolicy(1000, 2000, 5000, 500),
+        deadlineAt: new DateTimeImmutable('2099-01-01T00:00:00Z'),
+    );
+    $socksWire = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration, proxy: $socksProxy);
+    $transport = new PhysicalHttpTransport($scope, $sealer);
+    $optionsMethod = new ReflectionMethod($transport, 'options');
+
+    /** @var array<int, mixed> $socksOptions */
+    $socksOptions = $optionsMethod->invoke($transport, $socksWire);
+    expect($socksOptions[CURLOPT_RESOLVE])->toBe(['shared.test:9090:127.0.0.2'])
+        ->and($socksOptions[CURLOPT_PROXY])->toBe('socks5://127.0.0.1:9090');
+
+    // Conflicting HTTPS proxy host:port with distinct IP fails closed before dispatch.
+    $httpsProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Https, 'shared.test', 9090, revision: 1), 1000);
+    $httpsWire = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration, proxy: $httpsProxy);
+    expect(fn () => $optionsMethod->invoke($transport, $httpsWire))
+        ->toThrow(LogicException::class, 'Conflicting sealed origin and HTTPS proxy');
+});
+
+it('dispatches through SOCKS5 when origin and proxy share hostname and port with distinct sealed IPs', function (): void {
+    $statsFile = sys_get_temp_dir().'/proxyma-socks-collision-'.bin2hex(random_bytes(6)).'.json';
+    $script = <<<'PY'
+import json, socket, struct, sys
+stats_path = sys.argv[1]
+origin_srv = socket.socket()
+origin_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+origin_srv.bind(('127.0.0.2', 0))
+origin_srv.listen(4)
+port = origin_srv.getsockname()[1]
+
+socks_srv = socket.socket()
+socks_srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+socks_srv.bind(('127.0.0.1', port))
+socks_srv.listen(4)
+socks_srv.settimeout(5)
+origin_srv.settimeout(5)
+print(port, flush=True)
+
+sc, _ = socks_srv.accept()
+sc.settimeout(3)
+greeting = sc.recv(16)
+sc.sendall(b'\x05\x00')
+req = sc.recv(64)
+atyp = req[3]
+dst_ip = socket.inet_ntoa(req[4:8])
+dst_port = struct.unpack('!H', req[8:10])[0]
+sc.sendall(b'\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00')
+
+oc = socket.create_connection((dst_ip, dst_port), timeout=3)
+upstream, _ = origin_srv.accept()
+http_req = sc.recv(4096)
+oc.sendall(http_req)
+upstream_req = upstream.recv(4096)
+upstream.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 9\r\nConnection: close\r\n\r\nsocks-ok!')
+resp = oc.recv(4096)
+sc.sendall(resp)
+upstream.close()
+oc.close()
+sc.close()
+socks_srv.close()
+origin_srv.close()
+with open(stats_path, 'w') as fh:
+    json.dump({'atyp': atyp, 'dst_ip': dst_ip, 'dst_port': dst_port, 'req': upstream_req.decode('latin1')}, fh)
+PY;
+    $proc = new Process(['python3', '-c', $script, $statsFile]);
+    $proc->setTimeout(10);
+    $proc->start();
+    try {
+        expect($proc->waitUntil(static fn ($type, $out): bool => trim($out) !== ''))->toBeTrue();
+        $port = (int) trim($proc->getOutput());
+
+        $scope = transportUnitScope();
+        $sealer = new WireSealer($scope, str_repeat('k', 32));
+        $tenant = new TenantKey('tenant:socks-live');
+        $targetId = new Uuid('00000000-0000-4000-8000-000000000301');
+        $endpointId = new Uuid('00000000-0000-4000-8000-000000000302');
+        $url = new SafeUrl("http://shared.test:{$port}/pin");
+        $originDns = new DnsResolver($scope, static fn (): array => ['127.0.0.2']);
+        $proxyDns = new DnsResolver($scope, static fn (): array => ['127.0.0.1']);
+        $policy = new DestinationPolicy($originDns, [$targetId->value => ['shared.test' => ['127.0.0.2']]], [$port]);
+        $target = new Target($targetId, $tenant, 'shared-live', $url->origin, 'default');
+        $context = new ExecutionContext(
+            operation: new OperationCorrelation(Uuid::random(), new OwnerRef($tenant, 'test', 'owner-1', 'tok-1', 1), new DateTimeImmutable('+1 minute')),
+            subjects: new SubjectChain(new SubjectRef($tenant, 'document', 'unit')),
+            remainingSlice: Duration::milliseconds(5000),
+            monotonicDeadlineNs: hrtime(true) + 5_000_000_000,
+        );
+        $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
+        $route = new Route(new Uuid('00000000-0000-4000-8000-000000000303'), $tenant, 'socks-live', RouteKind::Proxy, $endpointId, true, new EgressIdentity('egress:socks'), endpointRevision: 1);
+        $socksProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', $port, revision: 1), 1000);
+        $request = new WireRequest(
+            operationId: Uuid::random(),
+            physicalAttemptId: Uuid::random(),
+            targetId: $targetId,
+            policyRevision: 1,
+            method: 'GET',
+            url: $url,
+            timeouts: new RequestTimeoutPolicy(1000, 2000, 5000, 500),
+            deadlineAt: new DateTimeImmutable('2099-01-01T00:00:00Z'),
+        );
+        $wire = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration, proxy: $socksProxy);
+        $transport = new PhysicalHttpTransport($scope, $sealer);
+
+        $result = $transport->sendOnce(transportUnitCapability($scope, $wire));
+        expect($result->wasDelivered())->toBeTrue()
+            ->and($result->response?->body->bytes())->toBe('socks-ok!');
+
+        $proc->wait();
+        $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
+        expect($stats['atyp'])->toBe(1)
+            ->and($stats['dst_ip'])->toBe('127.0.0.2')
+            ->and($stats['dst_port'])->toBe($port)
+            ->and($stats['req'])->toContain("Host: shared.test:{$port}");
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->stop(0.2, 9);
+        }
+        @unlink($statsFile);
+    }
+});
+
+it('binds verified CA bytes via CURLOPT_CAINFO_BLOB against post-verification tampering and isolates throwing logger from warning hook', function (): void {
+    $dir = sys_get_temp_dir().'/proxyma-cablob-'.bin2hex(random_bytes(6));
+    mkdir($dir, 0700, true);
+    $caPath = $dir.'/ca.pem';
+    file_put_contents($caPath, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n");
+
+    $hookCalls = [];
+    $loggerCalls = 0;
+    $throwingLogger = new class($loggerCalls) extends AbstractLogger
+    {
+        public function __construct(public int &$calls) {}
+
+        public function log($level, string|Stringable $message, array $context = []): void
+        {
+            $this->calls++;
+            throw new RuntimeException('logger sink unavailable');
+        }
+    };
+
+    try {
+        $scope = transportUnitScope();
+        $sealer = new WireSealer($scope, str_repeat('k', 32));
+        $transport = new PhysicalHttpTransport(
+            $scope,
+            $sealer,
+            logger: $throwingLogger,
+            onTransportWarning: static function (string $message, array $context) use (&$hookCalls): void {
+                $hookCalls[] = ['message' => $message, 'context' => $context];
+                throw new RuntimeException('hook error');
+            },
+        );
+
+        $emit = new ReflectionMethod($transport, 'emitWarning');
+        $emit->invoke($transport, 'unit warning', ['code' => 'tls']);
+        expect($loggerCalls)->toBe(1)
+            ->and($hookCalls)->toHaveCount(1)
+            ->and($hookCalls[0]['message'])->toBe('unit warning');
+
+        [$sealer2, $baseWire] = transportUnitWire($scope, scheme: 'https');
+        $tls = new TlsTrustConfiguration(
+            caBundlePath: $caPath,
+            caBundleSha256: ContentHash::of((string) file_get_contents($caPath)),
+        );
+        $wire = $sealer2->seal($baseWire->request, $baseWire->route, $baseWire->destination, $tls);
+        $verify = new ReflectionMethod($transport, 'verifyTrust');
+        $optionsMethod = new ReflectionMethod($transport, 'options');
+        $pem = $verify->invoke($transport, $tls, true);
+        /** @var array<int, mixed> $options */
+        $options = $optionsMethod->invoke($transport, $wire, $pem);
+
+        expect($options[CURLOPT_CAINFO_BLOB])->toBe((string) file_get_contents($caPath))
+            ->and($options)->not->toHaveKey(CURLOPT_CAINFO);
+    } finally {
+        @unlink($caPath);
+        @rmdir($dir);
+    }
 });
