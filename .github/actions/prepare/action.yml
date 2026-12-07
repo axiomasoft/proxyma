@@ -25,7 +25,7 @@ runs:
         php-version: "8.4"
         tools: composer:2.11.2
         coverage: none
-        extensions: curl, pdo_pgsql, pdo_sqlite, mbstring, openssl, intl, gd, bcmath, zip
+        extensions: curl, pdo_pgsql, pdo_sqlite, mbstring, openssl, intl, gd, bcmath, zip, gmp, pcntl
 
     - name: Cache Composer downloads
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
