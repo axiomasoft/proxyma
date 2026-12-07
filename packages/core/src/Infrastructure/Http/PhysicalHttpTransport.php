@@ -126,7 +126,12 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             if ($cancelled) {
                 return AttemptResult::failed(TransportFailure::Cancelled);
             }
-            $multi = $allowReuse ? $this->connections->acquire($poolKey, $scopeKey) : curl_multi_init();
+            if ($allowReuse) {
+                $multi = $this->connections->acquire($poolKey, $scopeKey);
+            } else {
+                $this->connections->recordScope($poolKey, $scopeKey);
+                $multi = curl_multi_init();
+            }
             curl_multi_add_handle($multi, $curl);
             $added = true;
             $this->runMultiLoop($multi, $curl, $wire, $state);
@@ -294,7 +299,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         }
     }
 
-    private function allowsConnectionReuse(SealedWire $wire): bool
+    private function allowsConnectionReuse(SealedWire $wire, ?bool $prereqSupported = null): bool
     {
         if (! $wire->request->idempotency->allowsAutomaticRetry()) {
             return false;
@@ -303,7 +308,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             return false;
         }
 
-        return self::supportsPrereqGuard();
+        return $prereqSupported ?? self::supportsPrereqGuard();
     }
 
     private static function supportsPrereqGuard(): bool
@@ -358,22 +363,22 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
     }
 
     /** @return array{int, string} */
-    private function resolveCaBundleOption(TlsTrustConfiguration $trust, ?string $verifiedPem, bool $forProxy): array
-    {
-        if (! $forProxy && defined('CURLOPT_CAINFO_BLOB')) {
-            $pem = $verifiedPem ?? $this->verifyTrust($trust, true);
-            if ($pem !== null) {
-                return [CURLOPT_CAINFO_BLOB, $pem];
-            }
+    private function resolveCaBundleOption(
+        TlsTrustConfiguration $trust,
+        ?string $verifiedPem,
+        bool $forProxy,
+        ?string $blobOptionName = null,
+    ): array {
+        $optionName = $blobOptionName ?? ($forProxy ? 'CURLOPT_PROXY_CAINFO_BLOB' : 'CURLOPT_CAINFO_BLOB');
+        if (! defined($optionName) || ! is_int($option = constant($optionName))) {
+            throw new LogicException('This cURL installation cannot bind in-memory TLS CA bundles.');
         }
-        if ($forProxy && defined('CURLOPT_PROXY_CAINFO_BLOB')) {
-            $pem = $verifiedPem ?? $this->verifyTrust($trust, true);
-            if ($pem !== null) {
-                return [CURLOPT_PROXY_CAINFO_BLOB, $pem];
-            }
+        $pem = $verifiedPem ?? $this->verifyTrust($trust, true);
+        if ($pem === null) {
+            throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
         }
 
-        return [$forProxy ? CURLOPT_PROXY_CAINFO : CURLOPT_CAINFO, $trust->caBundlePath ?? ''];
+        return [$option, $pem];
     }
 
     private function bindClientIdentity(CurlHandle $curl, TlsTrustConfiguration $trust, bool $forProxy): void
@@ -436,8 +441,12 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
     }
 
     /** @return array<int, mixed> */
-    private function options(SealedWire $wire, ?string $originCaPem = null, ?string $proxyCaPem = null): array
-    {
+    private function options(
+        SealedWire $wire,
+        ?string $originCaPem = null,
+        ?string $proxyCaPem = null,
+        ?bool $prereqSupported = null,
+    ): array {
         $origin = $wire->destination;
         $host = self::host($origin->originalHost);
         $ip = self::host($origin->address);
@@ -446,7 +455,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         foreach ($wire->request->headers->reveal() as $name => $value) {
             $headers[] = $name.($value === '' ? ';' : ': '.$value);
         }
-        $allowReuse = $this->allowsConnectionReuse($wire);
+        $allowReuse = $this->allowsConnectionReuse($wire, $prereqSupported);
         $resolve = ["{$host}:{$port}:{$ip}"];
         $options = [
             CURLOPT_URL => $wire->request->url->reveal(),

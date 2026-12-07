@@ -273,6 +273,25 @@ it('создаёт приватный 0700 каталог и 0600 временн
         expect(fn () => $failFileMode->write('must-not-write'))->toThrow(LogicException::class, 'response sink permissions');
         $failFileMode->close();
         expect(array_values(array_diff(scandir($dir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 4. fstat() on the open file descriptor catches a TOCTOU swap where the pathname looks 0600 but the open fd is not.
+        $toctouSwap = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $dir,
+            chmodder: static function (string $path, int $mode): bool {
+                if ($mode === 0600) {
+                    @unlink($path);
+                    file_put_contents($path, '');
+                }
+
+                return @chmod($path, $mode);
+            },
+        );
+        expect(fn () => $toctouSwap->write('must-not-write'))->toThrow(LogicException::class, 'file descriptor');
+        $toctouSwap->close();
+        expect(array_values(array_diff(scandir($dir) ?: [], ['.', '..'])))->toBe([]);
     } finally {
         umask($previousUmask);
         foreach (glob($dir.'/pxm-proc-*/*') ?: [] as $file) {
@@ -285,5 +304,71 @@ it('создаёт приватный 0700 каталог и 0600 временн
             @unlink($file);
         }
         @rmdir($dir);
+    }
+});
+
+it('отклоняет небезопасный tempDir без sticky bit, принимает sticky tempDir и очищает fallback path после chdir()', function (): void {
+    $root = sys_get_temp_dir().'/proxyma-safe-base-'.bin2hex(random_bytes(6));
+    $unsafeDir = $root.'/unsafe-0777';
+    $stickyDir = $root.'/sticky-1777';
+    $relName = 'rel-fallback-'.bin2hex(random_bytes(4));
+    $absRelDir = $root.'/'.$relName;
+    mkdir($unsafeDir, 0777, true);
+    mkdir($stickyDir, 0777, true);
+    mkdir($absRelDir, 0700, true);
+    chmod($unsafeDir, 0777);
+    chmod($stickyDir, 01777);
+    $originalCwd = getcwd() ?: sys_get_temp_dir();
+
+    try {
+        // 1. World/group-writable tempDir without sticky bit is rejected before creating pxm-proc-*.
+        $unsafeReader = new ResponseReader(new ResponseProfile('binary', 65_536, 65_536, 65_536), responseScope(), '', $unsafeDir);
+        expect(fn () => $unsafeReader->write('must-not-write'))->toThrow(LogicException::class, 'permissions are unsafe');
+        $unsafeReader->close();
+        expect(array_values(array_diff(scandir($unsafeDir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 2. Shared writable tempDir WITH sticky bit (01777) is accepted.
+        $stickyReader = new ResponseReader(new ResponseProfile('binary', 65_536, 65_536, 65_536), responseScope(), '', $stickyDir);
+        $stickyReader->write('sticky-ok');
+        $stickyArtifact = $stickyReader->finish();
+        $stickyReader->close();
+        expect($stickyArtifact->accept(static fn ($stream): string => (string) stream_get_contents($stream)))->toBe('sticky-ok')
+            ->and(array_values(array_diff(scandir($stickyDir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 3. Relative tempDir is resolved via realpath() so fallback cleanup still works after chdir().
+        chdir($root);
+        $relReader = new ResponseReader(
+            new ResponseProfile('binary', 65_536, 65_536, 65_536),
+            responseScope(),
+            '',
+            $relName,
+            unlinker: static fn (string $path): bool => false,
+        );
+        $relReader->write('chdir-fallback');
+        $relArtifact = $relReader->finish();
+        $relReader->close();
+
+        $subDirs = array_values(array_diff(scandir($absRelDir) ?: [], ['.', '..']));
+        expect($subDirs)->toHaveCount(1);
+
+        chdir(sys_get_temp_dir());
+        $relArtifact->close();
+        expect(array_values(array_diff(scandir($absRelDir) ?: [], ['.', '..'])))->toBe([]);
+    } finally {
+        chdir($originalCwd);
+        foreach ([$unsafeDir, $stickyDir, $absRelDir, $root] as $d) {
+            if (is_dir($d)) {
+                foreach (glob($d.'/pxm-proc-*/*') ?: [] as $f) {
+                    @unlink($f);
+                }
+                foreach (glob($d.'/pxm-proc-*') ?: [] as $sub) {
+                    @rmdir($sub);
+                }
+                foreach (glob($d.'/*') ?: [] as $f) {
+                    @unlink($f);
+                }
+                @rmdir($d);
+            }
+        }
     }
 });

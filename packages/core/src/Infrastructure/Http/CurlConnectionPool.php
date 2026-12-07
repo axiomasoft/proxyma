@@ -6,6 +6,7 @@ namespace Proxyma\Infrastructure\Http;
 
 use CurlMultiHandle;
 use Packman\Attributes\Internal;
+use WeakMap;
 
 /** Bounded per-connection-reuse-key pool of isolated cURL multi handles for HTTP/1.1 keep-alive. */
 #[Internal]
@@ -18,36 +19,48 @@ final class CurlConnectionPool
     /** @var array<string, array{handle: CurlMultiHandle, scope: string}> */
     private array $idle = [];
 
-    /** @var array<string, string> */
+    /** @var array<string, array{reuseKey: string, token: int}> */
     private array $activeGeneration = [];
+
+    /** @var WeakMap<CurlMultiHandle, int> */
+    private WeakMap $leaseTokens;
+
+    private int $nextToken = 0;
+
+    public function __construct()
+    {
+        $this->leaseTokens = new WeakMap;
+    }
 
     public function __destruct()
     {
         $this->closeAll();
     }
 
+    public function recordScope(string $reuseKey, ?string $scopeKey = null): void
+    {
+        $this->advanceGeneration($scopeKey ?? $reuseKey, $reuseKey);
+    }
+
     public function acquire(string $reuseKey, ?string $scopeKey = null): CurlMultiHandle
     {
         $scope = $scopeKey ?? $reuseKey;
-        if (isset($this->activeGeneration[$scope]) && $this->activeGeneration[$scope] !== $reuseKey) {
-            foreach ($this->idle as $idleKey => $entry) {
-                if ($entry['scope'] === $scope && $idleKey !== $reuseKey) {
-                    curl_multi_close($entry['handle']);
-                    unset($this->idle[$idleKey]);
-                }
-            }
-        }
-        $this->recordGeneration($scope, $reuseKey);
+        $token = $this->advanceGeneration($scope, $reuseKey);
 
         if (isset($this->idle[$reuseKey])) {
-            $multi = $this->idle[$reuseKey]['handle'];
+            $entry = $this->idle[$reuseKey];
             unset($this->idle[$reuseKey]);
+            if ($entry['scope'] === $scope) {
+                $this->leaseTokens[$entry['handle']] = $token;
 
-            return $multi;
+                return $entry['handle'];
+            }
+            curl_multi_close($entry['handle']);
         }
         $multi = curl_multi_init();
         curl_multi_setopt($multi, CURLMOPT_MAXCONNECTS, 1);
         curl_multi_setopt($multi, CURLMOPT_MAX_TOTAL_CONNECTIONS, 1);
+        $this->leaseTokens[$multi] = $token;
 
         return $multi;
     }
@@ -55,17 +68,21 @@ final class CurlConnectionPool
     public function release(string $reuseKey, CurlMultiHandle $multi, bool $keepAlive, ?string $scopeKey = null): void
     {
         $scope = $scopeKey ?? $reuseKey;
-        if (! $keepAlive) {
+        $leaseToken = $this->leaseTokens[$multi] ?? null;
+        unset($this->leaseTokens[$multi]);
+        if (! $keepAlive || $leaseToken === null) {
             curl_multi_close($multi);
 
             return;
         }
-        if (isset($this->activeGeneration[$scope]) && $this->activeGeneration[$scope] !== $reuseKey) {
+        $current = $this->activeGeneration[$scope] ?? null;
+        if ($current === null || $current['reuseKey'] !== $reuseKey || $current['token'] !== $leaseToken) {
             curl_multi_close($multi);
 
             return;
         }
-        $this->recordGeneration($scope, $reuseKey);
+        unset($this->activeGeneration[$scope]);
+        $this->activeGeneration[$scope] = $current;
 
         if (isset($this->idle[$reuseKey])) {
             curl_multi_close($this->idle[$reuseKey]['handle']);
@@ -86,6 +103,7 @@ final class CurlConnectionPool
         }
         $this->idle = [];
         $this->activeGeneration = [];
+        $this->leaseTokens = new WeakMap;
     }
 
     public function count(): int
@@ -93,13 +111,35 @@ final class CurlConnectionPool
         return count($this->idle);
     }
 
-    private function recordGeneration(string $scope, string $reuseKey): void
+    private function advanceGeneration(string $scope, string $reuseKey): int
     {
-        unset($this->activeGeneration[$scope]);
-        if (count($this->activeGeneration) >= self::MAX_GENERATIONS) {
+        if (isset($this->activeGeneration[$scope])) {
+            $current = $this->activeGeneration[$scope];
+            unset($this->activeGeneration[$scope]);
+            if ($current['reuseKey'] === $reuseKey) {
+                $this->activeGeneration[$scope] = $current;
+
+                return $current['token'];
+            }
+            $this->evictIdleForScope($scope);
+        } elseif (count($this->activeGeneration) >= self::MAX_GENERATIONS) {
             $oldestScope = array_key_first($this->activeGeneration);
+            $this->evictIdleForScope($oldestScope);
             unset($this->activeGeneration[$oldestScope]);
         }
-        $this->activeGeneration[$scope] = $reuseKey;
+        $token = $this->nextToken++;
+        $this->activeGeneration[$scope] = ['reuseKey' => $reuseKey, 'token' => $token];
+
+        return $token;
+    }
+
+    private function evictIdleForScope(string $scope): void
+    {
+        foreach ($this->idle as $idleKey => $entry) {
+            if ($entry['scope'] === $scope) {
+                curl_multi_close($entry['handle']);
+                unset($this->idle[$idleKey]);
+            }
+        }
     }
 }

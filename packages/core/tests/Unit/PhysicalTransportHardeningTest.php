@@ -276,11 +276,17 @@ it('caches CA bundle SHA-256 by stat metadata, prevents same-second collisions, 
     $dir = sys_get_temp_dir().'/proxyma-ca-cache-'.bin2hex(random_bytes(6));
     mkdir($dir, 0700, true);
     $hashCalls = 0;
-    $cache = new CaBundleHashCache(static function (string $path) use (&$hashCalls): string|false {
-        $hashCalls++;
+    $now = time();
+    $cache = new CaBundleHashCache(
+        hasher: static function (string $path) use (&$hashCalls): string|false {
+            $hashCalls++;
 
-        return hash_file('sha256', $path);
-    });
+            return hash_file('sha256', $path);
+        },
+        clock: static function () use (&$now): int {
+            return $now;
+        },
+    );
 
     try {
         // Same-second equal-length replacement must never serve a stale cached hit.
@@ -296,10 +302,28 @@ it('caches CA bundle SHA-256 by stat metadata, prevents same-second collisions, 
                 'bytes' => 'ca-same-v2',
             ]);
 
-        // Aged CA bundle (>= 2 seconds old) is cached across repeated lookups.
+        // Equal-length replacement with preserved old mtime is NOT cached while ctime is recent.
+        $realClockCache = new CaBundleHashCache;
+        $preservedMtimePath = $dir.'/preserved-mtime.pem';
+        $oldMtime = time() - 5;
+        file_put_contents($preservedMtimePath, 'ca-oldmt-1');
+        touch($preservedMtimePath, $oldMtime);
+        expect($realClockCache->verifiedBytes($preservedMtimePath))->toBe([
+            'sha256' => hash('sha256', 'ca-oldmt-1'),
+            'bytes' => 'ca-oldmt-1',
+        ])->and($realClockCache->count())->toBe(0);
+        file_put_contents($preservedMtimePath, 'ca-oldmt-2');
+        touch($preservedMtimePath, $oldMtime);
+        expect($realClockCache->verifiedBytes($preservedMtimePath))->toBe([
+            'sha256' => hash('sha256', 'ca-oldmt-2'),
+            'bytes' => 'ca-oldmt-2',
+        ])->and($realClockCache->count())->toBe(0);
+
+        // Aged CA bundle (both mtime and ctime >= 2 seconds old) is cached across repeated lookups.
         $first = $dir.'/ca-0.pem';
         file_put_contents($first, 'ca-bundle-v1');
-        touch($first, time() - 5);
+        touch($first, $now - 5);
+        $now += 5;
         $expectedV1 = hash('sha256', 'ca-bundle-v1');
 
         expect($cache->sha256($first))->toBe($expectedV1)
@@ -309,13 +333,14 @@ it('caches CA bundle SHA-256 by stat metadata, prevents same-second collisions, 
 
         // Changing size invalidates the stat key immediately.
         file_put_contents($first, 'ca-bundle-v2-longer');
-        touch($first, time() - 5);
+        touch($first, $now - 5);
+        $now += 5;
         $expectedV2 = hash('sha256', 'ca-bundle-v2-longer');
         expect($cache->sha256($first))->toBe($expectedV2)
             ->and($hashCalls)->toBe(4);
 
         // Changing mtime into the future is not served from cache.
-        touch($first, time() + 60);
+        touch($first, $now + 60);
         expect($cache->sha256($first))->toBe($expectedV2)
             ->and($hashCalls)->toBe(5);
 
@@ -323,7 +348,11 @@ it('caches CA bundle SHA-256 by stat metadata, prevents same-second collisions, 
         for ($i = 1; $i <= 40; $i++) {
             $path = $dir."/ca-{$i}.pem";
             file_put_contents($path, "bundle-{$i}");
-            touch($path, time() - 5);
+            touch($path, $now - 5);
+        }
+        $now += 5;
+        for ($i = 1; $i <= 40; $i++) {
+            $path = $dir."/ca-{$i}.pem";
             expect($cache->sha256($path))->toBe(hash('sha256', "bundle-{$i}"));
         }
         expect($cache->count())->toBe(CaBundleHashCache::MAX_ENTRIES)
@@ -457,9 +486,20 @@ it('forbids connection reuse for non-replayable bodies and aborts any second pre
     expect($options[CURLOPT_FRESH_CONNECT])->toBeTrue()
         ->and($options[CURLOPT_FORBID_REUSE])->toBeTrue();
 
+    // Absent prerequisite callback support must force fresh-connect & forbid-reuse even for reusable requests.
+    [, $reusableWire] = transportUnitWire($scope, idempotency: IdempotencyClass::ReadOnly);
+    $allowsReuseMethod = new ReflectionMethod($transport, 'allowsConnectionReuse');
+    expect($allowsReuseMethod->invoke($transport, $reusableWire, false))->toBeFalse();
+    /** @var array<int, mixed> $noPrereqOptions */
+    $noPrereqOptions = $optionsMethod->invoke($transport, $reusableWire, null, null, false);
+    expect($noPrereqOptions[CURLOPT_FRESH_CONNECT])->toBeTrue()
+        ->and($noPrereqOptions[CURLOPT_FORBID_REUSE])->toBeTrue();
+
+    $expectedOk = defined('CURL_PREREQFUNC_OK') ? CURL_PREREQFUNC_OK : 0;
+    $expectedAbort = defined('CURL_PREREQFUNC_ABORT') ? CURL_PREREQFUNC_ABORT : 1;
     $state = new CurlTransferState(new ResponseProfile, $scope, 8192);
-    expect($state->allowSinglePrereq())->toBe(CURL_PREREQFUNC_OK)
-        ->and($state->allowSinglePrereq())->toBe(CURL_PREREQFUNC_ABORT);
+    expect($state->allowSinglePrereq())->toBe($expectedOk)
+        ->and($state->allowSinglePrereq())->toBe($expectedAbort);
 });
 
 it('includes PreparedHeaders digest and credential identity in poolKey', function (): void {
@@ -549,6 +589,180 @@ it('evicts superseded idle handles on scope rotation and discards superseded in-
         expect($pool->count())->toBe(1);
     } finally {
         $pool->closeAll();
+    }
+});
+
+it('rejects old A leases across A -> B -> A rotation and invalidates idle/in-flight handles on 256-scope capacity eviction', function (): void {
+    $pool = new CurlConnectionPool;
+    try {
+        // 1. A -> B -> A rotation within the same scope rejects old A leases even though reuseKey is 'key-a' again.
+        $oldA = $pool->acquire('key-a', 'scope-aba');
+        $b = $pool->acquire('key-b', 'scope-aba');
+        $newA = $pool->acquire('key-a', 'scope-aba');
+
+        $pool->release('key-a', $oldA, keepAlive: true, scopeKey: 'scope-aba');
+        expect($pool->count())->toBe(0);
+
+        $pool->release('key-a', $newA, keepAlive: true, scopeKey: 'scope-aba');
+        expect($pool->count())->toBe(1)
+            ->and($pool->acquire('key-a', 'scope-aba'))->toBe($newA)
+            ->and($pool->count())->toBe(0);
+
+        $pool->release('key-b', $b, keepAlive: true, scopeKey: 'scope-aba');
+        expect($pool->count())->toBe(0);
+
+        // 2. Evicting a scope at MAX_GENERATIONS (256) closes its idle handles and invalidates outstanding leases.
+        $evictedIdle = $pool->acquire('key-cap-0', 'scope-cap-0');
+        $evictedInFlight = $pool->acquire('key-cap-0', 'scope-cap-0');
+        $pool->release('key-cap-0', $evictedIdle, keepAlive: true, scopeKey: 'scope-cap-0');
+        expect($pool->count())->toBe(1);
+
+        for ($i = 1; $i <= CurlConnectionPool::MAX_GENERATIONS; $i++) {
+            $pool->recordScope("key-cap-{$i}", "scope-cap-{$i}");
+        }
+        // scope-cap-0 was evicted from activeGeneration and its idle handle was closed.
+        expect($pool->count())->toBe(0);
+
+        // Outstanding in-flight lease from evicted scope-cap-0 is rejected.
+        $pool->release('key-cap-0', $evictedInFlight, keepAlive: true, scopeKey: 'scope-cap-0');
+        expect($pool->count())->toBe(0);
+
+        // Re-acquiring scope-cap-0 mints a fresh token; old in-flight lease remains invalid if re-released.
+        $reborn = $pool->acquire('key-cap-0', 'scope-cap-0');
+        expect($reborn)->not->toBe($evictedIdle)
+            ->and($reborn)->not->toBe($evictedInFlight);
+        $pool->release('key-cap-0', $reborn, keepAlive: true, scopeKey: 'scope-cap-0');
+        expect($pool->count())->toBe(1);
+    } finally {
+        $pool->closeAll();
+    }
+});
+
+it('evicts previous idle socket when a fresh-only request dispatches after credential change', function (): void {
+    $statsFile = sys_get_temp_dir().'/proxyma-fresh-evict-'.bin2hex(random_bytes(6)).'.json';
+    $script = <<<'PY'
+import json, socket, sys
+stats_path = sys.argv[1]
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 0))
+srv.listen(8)
+srv.settimeout(5)
+print(srv.getsockname()[1], flush=True)
+connections = 0
+requests = 0
+while requests < 3:
+    try:
+        conn, _ = srv.accept()
+    except TimeoutError:
+        break
+    connections += 1
+    conn.settimeout(1.5)
+    while requests < 3:
+        buf = b''
+        try:
+            while b'\r\n\r\n' not in buf:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                buf += chunk
+        except TimeoutError:
+            break
+        if not buf:
+            break
+        headers_part, _, rest = buf.partition(b'\r\n\r\n')
+        cl = 0
+        for h in headers_part.decode('latin1').split('\r\n')[1:]:
+            if h.lower().startswith('content-length:'):
+                cl = int(h.split(':', 1)[1].strip())
+        while len(rest) < cl:
+            chunk = conn.recv(cl - len(rest))
+            if not chunk:
+                break
+            rest += chunk
+        requests += 1
+        conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok')
+    conn.close()
+srv.close()
+with open(stats_path, 'w') as fh:
+    json.dump({'connections': connections, 'requests': requests}, fh)
+PY;
+    $proc = new Process(['python3', '-c', $script, $statsFile]);
+    $proc->setTimeout(10);
+    $proc->start();
+    try {
+        expect($proc->waitUntil(static fn ($type, $out): bool => trim($out) !== ''))->toBeTrue();
+        $port = (int) trim($proc->getOutput());
+
+        $scope = transportUnitScope();
+        $sealer = new WireSealer($scope, str_repeat('k', 32));
+        $tenant = new TenantKey('tenant:fresh-evict');
+        $targetId = new Uuid('00000000-0000-4000-8000-000000000401');
+        $url = new SafeUrl("http://origin.test:{$port}/item");
+        $dns = new DnsResolver($scope, static fn (): array => ['127.0.0.1']);
+        $policy = new DestinationPolicy($dns, [$targetId->value => ['origin.test' => ['127.0.0.1']]], [$port]);
+        $target = new Target($targetId, $tenant, 'fresh-target', $url->origin, 'default');
+        $context = new ExecutionContext(
+            operation: new OperationCorrelation(Uuid::random(), new OwnerRef($tenant, 'test', 'owner-1', 'tok-1', 1), new DateTimeImmutable('+1 minute')),
+            subjects: new SubjectChain(new SubjectRef($tenant, 'document', 'unit')),
+            remainingSlice: Duration::milliseconds(5000),
+            monotonicDeadlineNs: hrtime(true) + 5_000_000_000,
+        );
+        $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
+        $route = new Route(new Uuid('00000000-0000-4000-8000-000000000402'), $tenant, 'direct-fresh', RouteKind::Direct, null, true, new EgressIdentity('egress:direct'));
+
+        $makeWire = static fn (string $method, string $auth, IdempotencyClass $idempotency, ?WireBody $body = null): SealedWire => $sealer->seal(
+            new WireRequest(
+                operationId: Uuid::random(),
+                physicalAttemptId: Uuid::random(),
+                targetId: $targetId,
+                policyRevision: 1,
+                method: $method,
+                url: $url,
+                timeouts: new RequestTimeoutPolicy(1000, 2000, 5000, 500),
+                deadlineAt: new DateTimeImmutable('2099-01-01T00:00:00Z'),
+                headers: new PreparedHeaders(['Authorization' => $auth]),
+                body: $body,
+                idempotency: $idempotency,
+            ),
+            $route,
+            $destination,
+            new TlsTrustConfiguration,
+        );
+
+        $transport = new PhysicalHttpTransport($scope, $sealer);
+        $pool = (new ReflectionProperty($transport, 'connections'))->getValue($transport);
+
+        // 1. Reusable request with credential A pools an idle keep-alive socket.
+        $r1 = $transport->sendOnce(transportUnitCapability($scope, $makeWire('GET', 'Bearer cred-a', IdempotencyClass::ReadOnly)));
+        expect($r1->wasDelivered())->toBeTrue()
+            ->and($pool->count())->toBe(1);
+
+        // 2. Fresh-only (non-replayable / AmbiguousWrite) request with credential B must evict the idle cred-a socket
+        //    AND run on its own separate fresh connection without pooling cred-b.
+        $r2 = $transport->sendOnce(transportUnitCapability($scope, $makeWire(
+            'POST',
+            'Bearer cred-b',
+            IdempotencyClass::AmbiguousWrite,
+            WireBody::fromNonReplayableStream('one-shot'),
+        )));
+        expect($r2->wasDelivered())->toBeTrue()
+            ->and($pool->count())->toBe(0);
+
+        // 3. Subsequent reusable request with credential A cannot reuse the evicted socket and opens a 3rd connection.
+        $r3 = $transport->sendOnce(transportUnitCapability($scope, $makeWire('GET', 'Bearer cred-a', IdempotencyClass::ReadOnly)));
+        expect($r3->wasDelivered())->toBeTrue()
+            ->and($pool->count())->toBe(1);
+
+        $proc->wait();
+        $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
+        expect($stats['requests'])->toBe(3)
+            ->and($stats['connections'])->toBe(3);
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->stop(0.2, 9);
+        }
+        @unlink($statsFile);
     }
 });
 
@@ -755,6 +969,15 @@ it('binds verified CA bytes via CURLOPT_CAINFO_BLOB against post-verification ta
 
         expect($options[CURLOPT_CAINFO_BLOB])->toBe((string) file_get_contents($caPath))
             ->and($options)->not->toHaveKey(CURLOPT_CAINFO);
+
+        // Missing blob option must fail closed for both origin and proxy TLS without falling back to raw paths.
+        $resolveCa = new ReflectionMethod($transport, 'resolveCaBundleOption');
+        expect(fn () => $resolveCa->invoke($transport, $tls, $pem, false, 'PROXYMA_UNAVAILABLE_CAINFO_BLOB'))
+            ->toThrow(LogicException::class, 'cannot bind in-memory TLS CA bundles')
+            ->and(fn () => $resolveCa->invoke($transport, $tls, $pem, true, 'PROXYMA_UNAVAILABLE_PROXY_CAINFO_BLOB'))
+            ->toThrow(LogicException::class, 'cannot bind in-memory TLS CA bundles')
+            ->and(fn () => $resolveCa->invoke($transport, new TlsTrustConfiguration, null, false))
+            ->toThrow(LogicException::class, 'CA bundle changed or is unavailable');
     } finally {
         @unlink($caPath);
         @rmdir($dir);

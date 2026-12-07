@@ -22,8 +22,14 @@ final class CaBundleHashCache
     /** @var array<string, array{sha256: string, bytes: ?string}> */
     private array $entries = [];
 
-    /** @param (Closure(string): (string|false))|null $hasher */
-    public function __construct(private readonly ?Closure $hasher = null) {}
+    /**
+     * @param  (Closure(string): (string|false))|null  $hasher
+     * @param  (Closure(): int)|null  $clock
+     */
+    public function __construct(
+        private readonly ?Closure $hasher = null,
+        private readonly ?Closure $clock = null,
+    ) {}
 
     public static function shared(): self
     {
@@ -109,8 +115,9 @@ final class CaBundleHashCache
         if ($stat === false) {
             return null;
         }
-        $now = time();
-        $cacheable = ($now - $stat['mtime']) >= self::MIN_STAT_AGE_SECONDS;
+        $now = $this->clock !== null ? ($this->clock)() : time();
+        $cacheable = ($now - $stat['mtime']) >= self::MIN_STAT_AGE_SECONDS
+            && ($now - $stat['ctime']) >= self::MIN_STAT_AGE_SECONDS;
 
         return [
             'key' => $path.'|'.$stat['mtime'].'|'.$stat['size'].'|'.$stat['ino'].'|'.$stat['ctime'],

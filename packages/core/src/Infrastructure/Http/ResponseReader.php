@@ -212,7 +212,12 @@ final class ResponseReader
         if (! is_dir($this->tempDir) && ! @mkdir($this->tempDir, 0700, true) && ! is_dir($this->tempDir)) {
             throw new LogicException('Cannot create response sink directory.');
         }
-        $baseDir = rtrim($this->tempDir, '/\\');
+        $resolvedBase = realpath($this->tempDir);
+        if ($resolvedBase === false || ! is_dir($resolvedBase)) {
+            throw new LogicException('Cannot resolve response sink directory.');
+        }
+        $baseDir = rtrim($resolvedBase, '/\\');
+        $this->assertSafeBaseDir($baseDir);
         $privateDir = null;
         for ($attempt = 0; $attempt < 5; $attempt++) {
             $candidateDir = $baseDir.'/pxm-proc-'.getmypid().'-'.bin2hex(random_bytes(8));
@@ -253,6 +258,18 @@ final class ResponseReader
             @rmdir($privateDir);
             throw new LogicException('Cannot secure response sink permissions.');
         }
+        $st = @fstat($stream);
+        if (
+            ! is_array($st)
+            || ($st['mode'] & 0170000) !== 0100000
+            || ($st['mode'] & 0777) !== 0600
+            || (function_exists('posix_geteuid') && $st['uid'] !== posix_geteuid())
+        ) {
+            fclose($stream);
+            @unlink($path);
+            @rmdir($privateDir);
+            throw new LogicException('Cannot verify response sink file descriptor.');
+        }
         $unlinked = $this->unlinker !== null
             ? ($this->unlinker)($path)
             : @unlink($path);
@@ -264,6 +281,23 @@ final class ResponseReader
         $this->stream = $stream;
 
         return $stream;
+    }
+
+    private function assertSafeBaseDir(string $baseDir): void
+    {
+        clearstatcache(true, $baseDir);
+        $stat = @stat($baseDir);
+        if (! is_array($stat) || ($stat['mode'] & 0170000) !== 0040000) {
+            throw new LogicException('Cannot inspect response sink directory.');
+        }
+        $mode = $stat['mode'];
+        if (($mode & 01000) === 01000) {
+            return;
+        }
+        $ownedByCurrentUser = ! function_exists('posix_geteuid') || $stat['uid'] === posix_geteuid();
+        if (! $ownedByCurrentUser || ($mode & 0022) !== 0) {
+            throw new LogicException('Response sink directory permissions are unsafe.');
+        }
     }
 
     private function applyMode(string $path, int $mode): bool
