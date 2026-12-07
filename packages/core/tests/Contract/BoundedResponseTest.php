@@ -70,3 +70,97 @@ it('декодирует BOM, header, HTML meta и CSV default без подме
         ->and(fn (): DecodedTextBody => $decoder->decode('YWJj', 'text/plain; charset=BASE64', $profile))->toThrow(LogicException::class)
         ->and(fn (): DecodedTextBody => $decoder->decode(str_repeat("\xcf", 6), null, new ResponseProfile('text', maxTextBytes: 10, charsetDefault: 'Windows-1251')))->toThrow(LengthException::class);
 });
+
+it('нормализует x-gzip и составные identity заголовки, отклоняя цепочки и неподдерживаемые кодировки', function (): void {
+    $payload = 'Привет x-gzip';
+    $wire = gzencode($payload);
+    foreach (['x-gzip', ' X-GZIP ', 'identity, x-gzip', 'gzip, identity'] as $encoding) {
+        $reader = new ResponseReader(new ResponseProfile, responseScope(), $encoding);
+        $reader->write($wire);
+        expect($reader->finish()->bytes())->toBe($payload)
+            ->and($reader->wireBytes())->toBe(strlen($wire))
+            ->and($reader->decodedBytes())->toBe(strlen($payload));
+        $reader->close();
+    }
+
+    $plain = new ResponseReader(new ResponseProfile, responseScope(), 'identity, IDENTITY');
+    $plain->write('plain');
+    expect($plain->finish()->bytes())->toBe('plain');
+    $plain->close();
+
+    foreach (['br', 'zstd', 'gzip, br', 'gzip, gzip', 'deflate, gzip'] as $unsupported) {
+        expect(fn (): ResponseReader => new ResponseReader(new ResponseProfile, responseScope(), $unsupported))
+            ->toThrow(LogicException::class, 'Unsupported content encoding');
+    }
+});
+
+it('пишет несжатый поток без нарезки с pre-check wireBytes и лениво создаёт tempDir только для binary', function (): void {
+    $baseDir = sys_get_temp_dir().'/proxyma-reader-test-'.bin2hex(random_bytes(6));
+    $textDir = $baseDir.'/text-unused';
+    $rawDir = $baseDir.'/raw-unused';
+    $binaryDir = $baseDir.'/binary-used';
+    $oversizedDir = $baseDir.'/oversized-unused';
+
+    try {
+        // 1. text и raw профили никогда не создают tempDir и не открывают tmpfile().
+        foreach (['text' => $textDir, 'raw' => $rawDir] as $kind => $dir) {
+            $reader = new ResponseReader(new ResponseProfile($kind, 65_536, 65_536, 65_536), responseScope(), '', $dir);
+            $chunk = str_repeat('abcdefgh', 1024); // 8 KiB single chunk (> 512 bytes)
+            $reader->write($chunk);
+            $streamProp = new ReflectionProperty($reader, 'stream');
+            expect($streamProp->getValue($reader))->toBeNull()
+                ->and(is_dir($dir))->toBeFalse()
+                ->and($reader->finish()->bytes())->toBe($chunk)
+                ->and(is_dir($dir))->toBeFalse();
+            $reader->close();
+        }
+
+        // 2. Pre-check wireBytes отклоняет слишком большой несжатый чанк ДО создания файла и записи.
+        $oversized = new ResponseReader(new ResponseProfile('binary', 1024, 65_536, 65_536), responseScope(), '', $oversizedDir);
+        expect(fn () => $oversized->write(str_repeat('Z', 2048)))->toThrow(LengthException::class, 'Wire byte limit');
+        expect(is_dir($oversizedDir))->toBeFalse()
+            ->and((new ReflectionProperty($oversized, 'stream'))->getValue($oversized))->toBeNull();
+        $oversized->close();
+
+        // 3. Binary профиль лениво создаёт temp file внутри $tempDir и не оставляет файлов после accept/close.
+        $binary = new ResponseReader(new ResponseProfile('binary', 65_536, 65_536, 65_536), responseScope(), '', $binaryDir);
+        expect(is_dir($binaryDir))->toBeFalse();
+        $payload = random_bytes(16_384);
+        $binary->write($payload);
+        expect(is_dir($binaryDir))->toBeTrue();
+        $artifact = $binary->finish();
+        $binary->close();
+
+        $capturedUri = null;
+        $received = $artifact->accept(function ($stream, int $length) use (&$capturedUri): string {
+            $capturedUri = stream_get_meta_data($stream)['uri'] ?? null;
+
+            return (string) stream_get_contents($stream);
+        });
+        expect($received)->toBe($payload)
+            ->and($capturedUri)->toStartWith($binaryDir.'/pxm-resp-')
+            ->and(array_values(array_diff(scandir($binaryDir) ?: [], ['.', '..'])))->toBe([]);
+
+        // 4. Ошибка сжатого binary потока освобождает fd и не оставляет мусор в $tempDir.
+        $broken = new ResponseReader(new ResponseProfile('binary', 65_536, 65_536, 65_536), responseScope(), 'gzip', $binaryDir);
+        $broken->write(substr(gzencode(str_repeat('b', 4096)), 0, -4));
+        $stream = (new ReflectionProperty($broken, 'stream'))->getValue($broken);
+        expect(is_resource($stream))->toBeTrue();
+        expect(fn (): ResponseBody => $broken->finish())->toThrow(LogicException::class, 'Truncated compressed response');
+        $broken->close();
+        expect(is_resource($stream))->toBeFalse()
+            ->and(array_values(array_diff(scandir($binaryDir) ?: [], ['.', '..'])))->toBe([]);
+
+        expect(fn (): ResponseReader => new ResponseReader(new ResponseProfile('binary'), responseScope(), '', ''))
+            ->toThrow(LogicException::class, 'sink directory');
+    } finally {
+        foreach ([$binaryDir, $textDir, $rawDir, $oversizedDir, $baseDir] as $dir) {
+            if (is_dir($dir)) {
+                foreach (glob($dir.'/*') ?: [] as $file) {
+                    @unlink($file);
+                }
+                @rmdir($dir);
+            }
+        }
+    }
+});

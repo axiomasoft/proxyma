@@ -47,7 +47,7 @@ final readonly class HealthRepository
                 if (! str_starts_with($key, $scope->value.':')) {
                     continue;
                 }
-                if ($scope === HealthScope::Profile && ! isset($s['probe_epochs'][$key])) {
+                if ($scope === HealthScope::Profile && ! isset($probeEpochs[$key])) {
                     continue;
                 }
                 $row = $db->table($t[$scope->value])->where('id', substr($key, strlen($scope->value) + 1))
@@ -80,10 +80,10 @@ final readonly class HealthRepository
                     $eligible = false;
                 }
                 if ($scope === HealthScope::Profile) {
-                    $versions = $s['catalog_versions'] ?? [];
-                    $profile = $s['profile_id'] ?? '';
-                    $route = $s['route_id'] ?? '';
-                    $target = $s['target_id'] ?? '';
+                    $versions = is_array($s['catalog_versions'] ?? null) ? $s['catalog_versions'] : [];
+                    $profile = RowValues::nullableStr($s['profile_id'] ?? null) ?? '';
+                    $route = RowValues::nullableStr($s['route_id'] ?? null) ?? '';
+                    $target = RowValues::nullableStr($s['target_id'] ?? null) ?? '';
                     $eligible = $eligible && $probeOwned && $row->state === 'half_open' && $row->profile_id === $profile
                         && $db->table($t['route_profiles'])->where('id', $profile)->where('tenant_key', $fact->tenant->value)
                             ->whereNull('retired_at')->where('revision', $versions['profile:'.$profile] ?? -1)->exists()
@@ -93,8 +93,8 @@ final readonly class HealthRepository
                             ->whereNull('retired_at')->where('revision', $versions['route:'.$route] ?? -1)->exists()
                         && $db->table($t['targets'])->where('id', $target)->where('tenant_key', $fact->tenant->value)
                             ->whereNull('retired_at')->where('revision', $versions['target:'.$target] ?? -1)->exists();
-                    if ($eligible && isset($s['endpoint_id'])) {
-                        $endpoint = $s['endpoint_id'];
+                    $endpoint = RowValues::nullableStr($s['endpoint_id'] ?? null);
+                    if ($eligible && $endpoint !== null) {
                         $eligible = $db->table($t['endpoints'])->where('id', $endpoint)->where('tenant_key', $owner)
                             ->whereNull('retired_at')->where('revision', $versions['endpoint:'.$endpoint] ?? -1)->exists();
                     }
@@ -169,7 +169,6 @@ final readonly class HealthRepository
         $seconds = $scope === HealthScope::Target ? $this->reducer->thresholds->corroborationWindowSeconds : $this->reducer->thresholds->routeTargetWindowSeconds;
         $rows = $this->scope->connection->table($t['observations'].' as o')->join($t['observation_applications'].' as a', 'a.observation_id', '=', 'o.id')
             ->where('a.application_key', $key)->where('a.health_epoch', $epoch)->where('a.reducer_allowed', true)
-            ->whereRaw("o.evidence->'epochs'->>? = ?", [$key, (string) $epoch])
             ->where('o.observed_at', '>=', $now->modify('-'.$seconds.' seconds')->format('Y-m-d H:i:s.uP'))->select(['o.attempt_id', 'o.evidence'])->get();
         $groups = [];
         $attempts = [];

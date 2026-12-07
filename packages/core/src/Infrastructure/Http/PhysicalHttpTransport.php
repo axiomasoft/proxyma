@@ -6,6 +6,7 @@ namespace Proxyma\Infrastructure\Http;
 
 use Closure;
 use CurlHandle;
+use CurlMultiHandle;
 use LengthException;
 use LogicException;
 use Packman\Attributes\Api;
@@ -25,24 +26,49 @@ use Proxyma\Domain\Execution\TlsTrustConfiguration;
 use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Domain\Execution\TransportMetrics;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Psr\Log\LoggerInterface;
 use SensitiveParameter;
 use Throwable;
 
 #[Api(since: '1.0')]
 final readonly class PhysicalHttpTransport implements PhysicalTransport
 {
-    // ext-curl не экспортирует CURLE_LOGIN_DENIED во всех поддержанных сборках; ABI код стабилен.
+    // ext-curl не экспортирует часть кодов во всех поддержанных сборках; ABI коды стабильны.
     private const int CurlLoginDenied = 67;
+
+    private const int CurlSslIssuerError = 83;
+
+    private const int CurlSslInvalidCertStatus = 91;
 
     private const int MAX_CLIENT_PEM_BYTES = 4 * 1024 * 1024;
 
-    /** @param (Closure(): bool)|null $cancelled */
-    public function __construct(private ConnectionScope $scope, private WireSealer $sealer,
-        private int $maxResponseBytes = 67_108_864, private ?Closure $cancelled = null)
-    {
+    private const int BINARY_LOW_SPEED_LIMIT_BYTES_PER_SEC = 16_384;
+
+    private const int BINARY_LOW_SPEED_TIME_SECONDS = 30;
+
+    private CurlConnectionPool $connections;
+
+    /**
+     * @param  (Closure(): bool)|null  $cancelled
+     * @param  (Closure(string, array<string, mixed>): void)|null  $onTransportWarning
+     */
+    public function __construct(
+        private ConnectionScope $scope,
+        private WireSealer $sealer,
+        private int $maxResponseBytes = 67_108_864,
+        private ?Closure $cancelled = null,
+        private bool $directOnly = false,
+        private ?string $tempDir = null,
+        private ?LoggerInterface $logger = null,
+        private ?Closure $onTransportWarning = null,
+    ) {
         if ($maxResponseBytes < 1 || $maxResponseBytes > 256 * 1024 * 1024) {
             throw new LogicException('Physical response limit must be between 1 byte and 256 MiB.');
         }
+        if ($tempDir !== null && ($tempDir === '' || preg_match('/[\x00-\x1f\x7f]/', $tempDir) === 1)) {
+            throw new LogicException('Physical transport temp directory must be a valid non-empty path.');
+        }
+        $this->connections = new CurlConnectionPool;
     }
 
     public function sendOnce(AuthorizedWireRequest $request): AttemptResult
@@ -53,70 +79,29 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($request->wire !== $wire->request || ! $request->snapshot->fullFingerprint->equals($wire->request->fingerprint())) {
             throw new LogicException('Capability does not match its prepared wire.');
         }
+        if ($this->directOnly && $wire->route->kind !== RouteKind::Direct) {
+            $request->consume();
+
+            return AttemptResult::failed(TransportFailure::Cancelled);
+        }
         $this->verifyTrust($wire->tls, $wire->destination->url->origin->scheme === 'https');
         if ($wire->proxyTls !== null) {
             $this->verifyTrust($wire->proxyTls, $wire->route->kind === RouteKind::Proxy && $wire->proxy?->endpoint->protocol === ProxyProtocol::Https);
         }
         $options = $this->options($wire);
         $curl = curl_init();
-        $multi = curl_multi_init();
-        $reader = null;
-        /** @var array<string, list<string>> $headers */
-        $headers = [];
-        $status = 0;
-        $headerBytes = 0;
-        $limit = false;
-        $lastActivity = hrtime(true);
-        $progress = [0, 0];
-        $failure = null;
-        $readerError = null;
-        $options[CURLOPT_WRITEFUNCTION] = function ($handle, string $chunk) use (&$reader, &$headers, &$limit, &$lastActivity, &$readerError, $wire): int {
-            $lastActivity = hrtime(true);
-            try {
-                $reader ??= new ResponseReader($wire->request->responseProfile, $this->scope, $headers['content-encoding'][0] ?? '');
-                $reader->write($chunk);
-                if ($reader->wireBytes() > $this->maxResponseBytes) {
-                    throw new LengthException('Physical response byte limit exceeded.');
-                }
-            } catch (Throwable $error) {
-                $limit = $error instanceof LengthException;
-                $readerError = $error;
-
-                return 0;
-            }
-
-            return strlen($chunk);
-        };
-        $options[CURLOPT_HEADERFUNCTION] = static function ($handle, string $line) use (&$headers, &$status, &$headerBytes, &$limit, &$lastActivity): int {
-            $lastActivity = hrtime(true);
-            $headerBytes += strlen($line);
-            if ($headerBytes > 65_536) {
-                $limit = true;
-
-                return 0;
-            }
-            if (preg_match('~^HTTP/\S+ ([0-9]{3})~', $line, $match) === 1) {
-                $status = (int) $match[1];
-                $headers = [];
-            } elseif (str_contains($line, ':')) {
-                [$name, $value] = explode(':', $line, 2);
-                $name = strtolower(trim($name));
-                if (in_array($name, ['content-type', 'content-length', 'content-encoding', 'location', 'retry-after'], true)) {
-                    $headers[$name][] = trim($value);
-                }
-            }
-
-            return strlen($line);
-        };
-        $options[CURLOPT_XFERINFOFUNCTION] = static function ($handle, $downloadTotal, $downloaded, $uploadTotal, $uploaded) use (&$progress, &$lastActivity): int {
-            if ($progress !== [$downloaded, $uploaded]) {
-                $progress = [$downloaded, $uploaded];
-                $lastActivity = hrtime(true);
-            }
-
-            return 0;
-        };
+        if ($curl === false) {
+            throw new LogicException('Unable to initialize physical cURL handle.');
+        }
+        $state = new CurlTransferState($wire->request->responseProfile, $this->scope, $this->maxResponseBytes, $this->tempDir);
+        $options[CURLOPT_WRITEFUNCTION] = static fn (CurlHandle $handle, string $chunk): int => $state->writeChunk($chunk);
+        $options[CURLOPT_HEADERFUNCTION] = static fn (CurlHandle $handle, string $line): int => $state->writeHeader($line);
+        $options[CURLOPT_XFERINFOFUNCTION] = static fn (CurlHandle $handle, int $downloadTotal, int $downloaded, int $uploadTotal, int $uploaded): int => $state->recordProgress($downloaded, $uploaded);
+        $allowReuse = $wire->request->idempotency->allowsAutomaticRetry();
+        $poolKey = $this->poolKey($wire);
+        $multi = null;
         $added = false;
+        $keepAlive = false;
         try {
             if (! curl_setopt_array($curl, $options)) {
                 throw new LogicException('Unable to bind sealed cURL options.');
@@ -131,75 +116,178 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             if ($cancelled) {
                 return AttemptResult::failed(TransportFailure::Cancelled);
             }
+            $multi = $allowReuse ? $this->connections->acquire($poolKey) : curl_multi_init();
             curl_multi_add_handle($multi, $curl);
             $added = true;
-            do {
-                $code = curl_multi_exec($multi, $running);
-                if ($code !== CURLM_OK) {
-                    $failure = TransportFailure::Protocol;
-                    break;
-                }
-                if ($running === 0) {
-                    break;
-                }
-                if ($this->cancelled !== null && ($this->cancelled)()) {
-                    $failure = TransportFailure::Cancelled;
-                    break;
-                }
-                if (curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0
-                    && hrtime(true) - $lastActivity > $wire->request->timeouts->readTimeoutMs * 1_000_000) {
-                    $failure = TransportFailure::Timeout;
-                    break;
-                }
-                if (curl_multi_select($multi, 0.01) === -1) {
-                    usleep(1000);
-                }
-            } while ($running > 0);
-            $info = curl_multi_info_read($multi);
-            $error = is_array($info) && is_int($info['result'] ?? null) ? $info['result'] : curl_errno($curl);
-            $stats = curl_getinfo($curl);
-            $metricValues = array_map(static fn (string $key): int => max(0, (int) round(($stats[$key] ?? 0) * 1000)),
-                ['namelookup_time', 'connect_time', 'appconnect_time', 'starttransfer_time', 'total_time']);
-            $metrics = new TransportMetrics(...$metricValues);
-            $head = $status >= 100 && $status <= 599 ? new HttpResponseHead($status, $headers) : null;
-            $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
-            $failure ??= match (true) {
-                $limit => TransportFailure::ByteLimit,
-                $readerError !== null => TransportFailure::Protocol,
-                $wire->proxy !== null && ($status === 407 || $proxyStatus === 407 || $error === self::CurlLoginDenied) => TransportFailure::ProxyAuth,
-                in_array($error, [CURLE_SSL_CACERT, CURLE_SSL_CONNECT_ERROR, CURLE_SSL_CACERT_BADFILE, CURLE_SSL_PINNEDPUBKEYNOTMATCH], true) => TransportFailure::Tls,
-                $error === CURLE_OPERATION_TIMEDOUT => TransportFailure::Timeout,
-                $error === CURLE_PARTIAL_FILE || ($error !== 0 && $status > 0) => TransportFailure::Truncated,
-                $error !== 0 && $wire->proxy !== null => TransportFailure::ProxyConnect,
-                $error !== 0 => TransportFailure::Connect,
-                $head === null => TransportFailure::Protocol,
-                default => null,
-            };
-            $bytes = max($reader?->wireBytes() ?? 0, (int) $stats['size_download']);
-            if ($failure !== null) {
-                return AttemptResult::failed($failure, $bytes, 0, $error, $head, $metrics);
-            }
+            $this->runMultiLoop($multi, $curl, $wire, $state);
+            $result = $this->buildResponse($multi, $curl, $wire, $state);
+            $keepAlive = $allowReuse && $result->wasDelivered() && $state->status !== 407;
 
-            try {
-                $reader ??= new ResponseReader($wire->request->responseProfile, $this->scope, $headers['content-encoding'][0] ?? '');
-                $body = $reader->finish();
-                if ($wire->request->responseProfile->kind === 'text' && $body instanceof RawResponseBody) {
-                    $body = (new ResponseDecoder)->decode($body->bytes(), $headers['content-type'][0] ?? null, $wire->request->responseProfile);
-                }
-
-                return AttemptResult::delivered(new ResponseDescriptor($status, $headers, $body, $bytes, $reader->decodedBytes()), $metrics);
-            } catch (LengthException) {
-                return AttemptResult::failed(TransportFailure::ByteLimit, $bytes, 0, $error, $head, $metrics);
-            } catch (Throwable) {
-                return AttemptResult::failed(TransportFailure::Protocol, $bytes, 0, $error, $head, $metrics);
-            }
+            return $result;
         } finally {
-            $reader?->close();
-            if ($added) {
-                curl_multi_remove_handle($multi, $curl);
+            $state->reader?->close();
+            if ($multi !== null) {
+                if ($added) {
+                    curl_multi_remove_handle($multi, $curl);
+                }
+                if ($allowReuse) {
+                    $this->connections->release($poolKey, $multi, $keepAlive);
+                } else {
+                    curl_multi_close($multi);
+                }
             }
-            curl_multi_close($multi);
         }
+    }
+
+    private function runMultiLoop(CurlMultiHandle $multi, CurlHandle $curl, SealedWire $wire, CurlTransferState $state): void
+    {
+        $isHttps = $wire->destination->url->origin->scheme === 'https';
+        $readPhaseStarted = false;
+        do {
+            $code = curl_multi_exec($multi, $running);
+            if ($code !== CURLM_OK) {
+                $state->failure = TransportFailure::Protocol;
+                break;
+            }
+            if ($running === 0) {
+                break;
+            }
+            if ($this->cancelled !== null && ($this->cancelled)()) {
+                $state->failure = TransportFailure::Cancelled;
+                break;
+            }
+            $connected = curl_getinfo($curl, CURLINFO_PRETRANSFER_TIME) > 0
+                || ($isHttps
+                    ? curl_getinfo($curl, CURLINFO_APPCONNECT_TIME) > 0
+                    : curl_getinfo($curl, CURLINFO_CONNECT_TIME) > 0);
+            if ($connected && ! $readPhaseStarted) {
+                $readPhaseStarted = true;
+                $state->lastActivity = hrtime(true);
+            }
+            if ($readPhaseStarted
+                && hrtime(true) - $state->lastActivity > $wire->request->timeouts->readTimeoutMs * 1_000_000) {
+                $state->failure = TransportFailure::Timeout;
+                break;
+            }
+            if (curl_multi_select($multi, 0.01) === -1) {
+                usleep(1000);
+            }
+        } while ($running > 0);
+    }
+
+    private function buildResponse(CurlMultiHandle $multi, CurlHandle $curl, SealedWire $wire, CurlTransferState $state): AttemptResult
+    {
+        $info = curl_multi_info_read($multi);
+        $error = is_array($info) && is_int($info['result'] ?? null) ? $info['result'] : curl_errno($curl);
+        $stats = curl_getinfo($curl);
+        $metricValues = array_map(
+            static fn (string $key): int => max(0, (int) round(($stats[$key] ?? 0) * 1000)),
+            ['namelookup_time', 'connect_time', 'appconnect_time', 'starttransfer_time', 'total_time'],
+        );
+        $metrics = new TransportMetrics(...$metricValues);
+        $head = $state->status >= 100 && $state->status <= 599 ? new HttpResponseHead($state->status, $state->headers) : null;
+        $proxyStatus = curl_getinfo($curl, CURLINFO_HTTP_CONNECTCODE);
+        $verifyResult = curl_getinfo($curl, CURLINFO_SSL_VERIFYRESULT);
+        $failure = $this->classifyFailure($state, $wire, $head, $error, $proxyStatus);
+        $bytes = max($state->wireBytes(), (int) $stats['size_download']);
+        if ($failure !== null) {
+            if ($failure === TransportFailure::Tls || $failure === TransportFailure::Timeout || $error === CURLE_SSL_CONNECT_ERROR) {
+                $detail = curl_error($curl);
+                $opensslCode = preg_match('/error:([0-9a-f]{8}):/i', $detail, $match) === 1 ? $match[1] : null;
+                $proxyError = defined('CURLINFO_PROXY_ERROR') ? curl_getinfo($curl, CURLINFO_PROXY_ERROR) : 0;
+                $this->emitWarning('Outbound handshake or transfer failed', [
+                    'physical_attempt_id' => $wire->request->physicalAttemptId->value,
+                    'route_id' => $wire->route->id->value,
+                    'failure' => $failure->value,
+                    'curl_errno' => $error,
+                    'proxy_error' => $proxyError,
+                    'openssl_error_code' => $opensslCode,
+                    'openssl_unexpected_eof' => str_contains($detail, '0A000126') || stripos($detail, 'unexpected eof while reading') !== false,
+                    'peer_reset' => stripos($detail, 'connection reset') !== false,
+                    'tls_syscall_error' => str_contains($detail, 'SSL_ERROR_SYSCALL'),
+                    'low_speed_abort' => stripos($detail, 'too slow') !== false || stripos($detail, 'low speed') !== false,
+                    'verify_result' => $verifyResult,
+                    'connect_ms' => $metrics->connectMs,
+                    'tls_ms' => $metrics->tlsHandshakeMs,
+                    'first_byte_ms' => $metrics->firstByteMs,
+                    'total_ms' => $metrics->totalMs,
+                ]);
+            }
+
+            return AttemptResult::failed($failure, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);
+        }
+
+        try {
+            $allowEmptyEncoded = $state->reader === null
+                && ($wire->request->method === 'HEAD' || in_array($state->status, [204, 304], true));
+            $reader = $state->ensureReader($allowEmptyEncoded);
+            $body = $reader->finish();
+            if ($wire->request->responseProfile->kind === 'text' && $body instanceof RawResponseBody) {
+                $body = (new ResponseDecoder)->decode($body->bytes(), $state->headers['content-type'][0] ?? null, $wire->request->responseProfile);
+            }
+
+            return AttemptResult::delivered(new ResponseDescriptor($state->status, $state->headers, $body, $bytes, $reader->decodedBytes()), $metrics);
+        } catch (LengthException) {
+            return AttemptResult::failed(TransportFailure::ByteLimit, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);
+        } catch (Throwable $decodeFailure) {
+            $this->emitWarning('Outbound response finish or decode failed', [
+                'physical_attempt_id' => $wire->request->physicalAttemptId->value,
+                'route_id' => $wire->route->id->value,
+                'http_status' => $state->status,
+                'exception_class' => $decodeFailure::class,
+            ]);
+
+            return AttemptResult::failed(TransportFailure::Protocol, $bytes, $state->reader?->decodedBytes() ?? 0, $error, $head, $metrics);
+        }
+    }
+
+    private function classifyFailure(CurlTransferState $state, SealedWire $wire, ?HttpResponseHead $head, int $error, int $proxyStatus): ?TransportFailure
+    {
+        return $state->failure ?? match (true) {
+            $state->limit => TransportFailure::ByteLimit,
+            $state->readerError !== null => TransportFailure::Protocol,
+            $wire->proxy !== null && ($state->status === 407 || $proxyStatus === 407 || $error === self::CurlLoginDenied) => TransportFailure::ProxyAuth,
+            in_array($error, [
+                CURLE_SSL_CACERT,
+                CURLE_SSL_CONNECT_ERROR,
+                CURLE_SSL_CACERT_BADFILE,
+                CURLE_SSL_PINNEDPUBKEYNOTMATCH,
+                CURLE_SSL_CERTPROBLEM,
+                CURLE_SSL_CIPHER,
+                self::CurlSslIssuerError,
+                self::CurlSslInvalidCertStatus,
+            ], true) => TransportFailure::Tls,
+            $error === CURLE_OPERATION_TIMEDOUT => TransportFailure::Timeout,
+            $error === CURLE_PARTIAL_FILE || ($error !== 0 && $state->status > 0) => TransportFailure::Truncated,
+            $error !== 0 && $wire->proxy !== null && $proxyStatus === 200 => TransportFailure::Connect,
+            $error !== 0 && $wire->proxy !== null => TransportFailure::ProxyConnect,
+            $error !== 0 => TransportFailure::Connect,
+            $head === null => TransportFailure::Protocol,
+            default => null,
+        };
+    }
+
+    /** @param array<string, mixed> $context */
+    private function emitWarning(string $message, array $context): void
+    {
+        try {
+            $this->logger?->warning($message, $context);
+            if ($this->onTransportWarning !== null) {
+                ($this->onTransportWarning)($message, $context);
+            }
+        } catch (Throwable) {
+            // Diagnostic hooks must never alter or suppress a classified transport outcome.
+        }
+    }
+
+    private function poolKey(SealedWire $wire): string
+    {
+        $base = $wire->connectionReuseKey();
+        if ($wire->credential === null) {
+            return $base;
+        }
+
+        return hash('sha256', $base."\0".hash('sha256', ($wire->credential->username ?? '')."\0".$wire->credential->revealSecret()));
     }
 
     private function verifyTrust(TlsTrustConfiguration $trust, bool $usesTls): void
@@ -210,11 +298,15 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if (! $usesTls && ($trust->pinnedPublicKeySha256 !== null || $trust->clientCertPath !== null)) {
             throw new LogicException('Public key pinning and client certificates require a TLS connection.');
         }
-        if ($trust->caBundlePath !== null && ($trust->caBundleSha256 === null || ! is_readable($trust->caBundlePath)
-            || ! hash_equals($trust->caBundleSha256->hex, (string) @hash_file('sha256', $trust->caBundlePath)))) {
-            throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+        if ($trust->caBundlePath !== null) {
+            if ($trust->caBundleSha256 === null) {
+                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+            }
+            $actualHash = CaBundleHashCache::shared()->sha256($trust->caBundlePath);
+            if ($actualHash === null || ! hash_equals($trust->caBundleSha256->hex, $actualHash)) {
+                throw new LogicException('Sealed TLS CA bundle changed or is unavailable.');
+            }
         }
-
     }
 
     private function bindClientIdentity(CurlHandle $curl, TlsTrustConfiguration $trust, bool $forProxy): void
@@ -287,22 +379,40 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         foreach ($wire->request->headers->reveal() as $name => $value) {
             $headers[] = $name.($value === '' ? ';' : ': '.$value);
         }
+        $allowReuse = $wire->request->idempotency->allowsAutomaticRetry();
         $options = [
-            CURLOPT_URL => $wire->request->url->reveal(), CURLOPT_CUSTOMREQUEST => $wire->request->method,
+            CURLOPT_URL => $wire->request->url->reveal(),
+            CURLOPT_CUSTOMREQUEST => $wire->request->method,
             CURLOPT_PATH_AS_IS => true,
-            CURLOPT_HTTPHEADER => $headers, CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
-            CURLOPT_FOLLOWLOCATION => false, CURLOPT_MAXREDIRS => 0, CURLOPT_FAILONERROR => false,
-            CURLOPT_PROXY => '', CURLOPT_NOPROXY => '', CURLOPT_NETRC => CURL_NETRC_IGNORED,
-            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS, CURLOPT_REDIR_PROTOCOLS => 0,
-            CURLOPT_FRESH_CONNECT => true, CURLOPT_FORBID_REUSE => true, CURLOPT_DNS_CACHE_TIMEOUT => 0,
-            CURLOPT_CONNECT_TO => ["{$host}:{$port}:{$ip}:{$port}"],
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1,
+            CURLOPT_FOLLOWLOCATION => false,
+            CURLOPT_MAXREDIRS => 0,
+            CURLOPT_FAILONERROR => false,
+            CURLOPT_PROXY => '',
+            CURLOPT_NOPROXY => '',
+            CURLOPT_NETRC => CURL_NETRC_IGNORED,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTP | CURLPROTO_HTTPS,
+            CURLOPT_REDIR_PROTOCOLS => 0,
+            // Non-idempotent (AmbiguousWrite) requests stay fresh because libcurl silently retries
+            // requests that receive 0-byte EOF on a reused keep-alive connection.
+            CURLOPT_FRESH_CONNECT => ! $allowReuse,
+            CURLOPT_FORBID_REUSE => ! $allowReuse,
+            CURLOPT_DNS_CACHE_TIMEOUT => 0,
             CURLOPT_RESOLVE => ["{$host}:{$port}:{$ip}"],
             CURLOPT_CONNECTTIMEOUT_MS => $wire->request->timeouts->connectTimeoutMs,
             CURLOPT_TIMEOUT_MS => $wire->request->timeouts->totalTimeoutMs,
-            CURLOPT_NOSIGNAL => true, CURLOPT_NOPROGRESS => false,
-            CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2,
-            CURLOPT_SUPPRESS_CONNECT_HEADERS => true, CURLOPT_HTTP_CONTENT_DECODING => false,
+            CURLOPT_NOSIGNAL => true,
+            CURLOPT_NOPROGRESS => false,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_SUPPRESS_CONNECT_HEADERS => true,
+            CURLOPT_HTTP_CONTENT_DECODING => false,
         ];
+        if ($wire->request->responseProfile->kind === 'binary') {
+            $options[CURLOPT_LOW_SPEED_LIMIT] = self::BINARY_LOW_SPEED_LIMIT_BYTES_PER_SEC;
+            $options[CURLOPT_LOW_SPEED_TIME] = self::BINARY_LOW_SPEED_TIME_SECONDS;
+        }
         if ($wire->request->method === 'HEAD') {
             $options[CURLOPT_NOBODY] = true;
         }
@@ -315,7 +425,9 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
         if ($wire->tls->pinnedPublicKeySha256 !== null) {
             $options[CURLOPT_PINNEDPUBLICKEY] = self::pinnedPublicKeyOption($wire->tls->pinnedPublicKeySha256->hex);
         }
-        if ($wire->route->kind === RouteKind::Proxy) {
+        if ($wire->route->kind === RouteKind::Direct) {
+            $options[CURLOPT_CONNECT_TO] = ["{$host}:{$port}:{$ip}:{$port}"];
+        } elseif ($wire->route->kind === RouteKind::Proxy) {
             $proxy = $wire->proxy ?? throw new LogicException('Proxy dispatch requires a sealed locally resolved endpoint.');
             $endpoint = $proxy->endpoint;
             TransportDoctor::assertProtocol($endpoint->protocol);
@@ -329,6 +441,12 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
             };
             $options[CURLOPT_RESOLVE][] = $proxyHost.':'.$endpoint->port.':'.self::host($proxy->address);
             $options[CURLOPT_HTTPPROXYTUNNEL] = $origin->url->origin->scheme === 'https';
+            if ($origin->url->origin->scheme === 'https' && $endpoint->protocol !== ProxyProtocol::Socks5) {
+                // libcurl requires CURLOPT_CONNECT_TO to pin HTTP CONNECT targets to the locally resolved IP
+                // while preserving origin TLS SNI and hostname verification. Non-tunnel proxy forwarding and
+                // SOCKS5 omit CURLOPT_CONNECT_TO.
+                $options[CURLOPT_CONNECT_TO] = ["{$host}:{$port}:{$ip}:{$port}"];
+            }
             $options[CURLOPT_PROXY_SSL_VERIFYPEER] = true;
             $options[CURLOPT_PROXY_SSL_VERIFYHOST] = 2;
             if ($wire->proxyTls !== null) {

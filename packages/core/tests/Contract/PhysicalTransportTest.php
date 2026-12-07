@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Proxyma\Domain\Catalog\ProxyProtocol;
+use Proxyma\Domain\Execution\BinaryBodyArtifact;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
+use Proxyma\Domain\Execution\ResponseProfile;
 use Proxyma\Domain\Execution\TransportFailure;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Http\TransportDoctor;
@@ -13,6 +15,8 @@ use Proxyma\Tests\Support\DemandFixtures;
 use Proxyma\Tests\Support\PhysicalFixtures;
 use Proxyma\Tests\Support\QuotaFixtures;
 use Proxyma\Tests\Support\ReservationFixtures;
+use Psr\Log\AbstractLogger;
+use Symfony\Component\Process\Process;
 
 foreach (['CatalogTestCase', 'SelectionFixtures', 'DemandFixtures', 'ReservationFixtures', 'ClaimFixtures', 'QuotaFixtures', 'PhysicalFixtures'] as $file) {
     require_once __DIR__.'/../Support/'.$file.'.php';
@@ -150,4 +154,196 @@ it('сохраняет sealed path и query без скрытой нормали
     $result = $this->transport->sendOnce($this->physicalCapability($this->physicalPrepared($path)));
     expect($result->wasDelivered())->toBeTrue()
         ->and($this->socket->events('origin')[0]['request'])->toBe('POST '.$path.' HTTP/1.1');
+});
+
+it('directOnly отклоняет proxy маршруты до socket bytes, но пропускает direct маршруты', function (): void {
+    $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, directOnly: true);
+
+    $directCap = $this->physicalCapability($this->physicalPrepared(listener: 'http'));
+    $directResult = $transport->sendOnce($directCap);
+    expect($directResult->wasDelivered())->toBeTrue()
+        ->and($directResult->response?->statusCode)->toBe(200)
+        ->and($this->socket->events('origin'))->toHaveCount(1);
+
+    $proxyCap = $this->physicalCapability($this->physicalPrepared(listener: 'http', proxyListener: 'proxy'));
+    $proxyResult = $transport->sendOnce($proxyCap);
+    expect($proxyResult->failure)->toBe(TransportFailure::Cancelled)
+        ->and($proxyCap->isConsumed())->toBeTrue()
+        ->and($this->socket->events('origin'))->toHaveCount(1)
+        ->and($this->socket->events('proxy'))->toBe([]);
+});
+
+it('отправляет structured warning в logger и hook при TLS и timeout ошибках без утечки секретов', function (): void {
+    $hookWarnings = [];
+    $loggerWarnings = [];
+    $logger = new class($loggerWarnings) extends AbstractLogger
+    {
+        /** @param list<array{level: mixed, message: string, context: array<mixed>}> $records */
+        public function __construct(public array &$records) {}
+
+        public function log($level, string|Stringable $message, array $context = []): void
+        {
+            $this->records[] = ['level' => $level, 'message' => (string) $message, 'context' => $context];
+        }
+    };
+    $transport = new PhysicalHttpTransport(
+        $this->transactions->scope,
+        $this->sealer,
+        logger: $logger,
+        onTransportWarning: static function (string $message, array $context) use (&$hookWarnings): void {
+            $hookWarnings[] = ['message' => $message, 'context' => $context];
+            throw new RuntimeException('hook error must not break transport result');
+        },
+    );
+
+    $tlsResult = $transport->sendOnce($this->physicalCapability($this->physicalPrepared(listener: 'untrusted')));
+    $timeoutResult = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/stall', timeouts: new RequestTimeoutPolicy(200, 150, 1000, 0))));
+
+    expect($tlsResult->failure)->toBe(TransportFailure::Tls)
+        ->and($timeoutResult->failure)->toBe(TransportFailure::Timeout)
+        ->and($hookWarnings)->toHaveCount(2)
+        ->and($loggerWarnings)->toHaveCount(2)
+        ->and($loggerWarnings[0]['context']['failure'])->toBe('tls')
+        ->and($loggerWarnings[1]['context']['failure'])->toBe('timeout')
+        ->and(json_encode($loggerWarnings, JSON_THROW_ON_ERROR))->not->toContain('fixture-provider-secret', 'sealed-body');
+});
+
+it('использует tempDir только для binary ответов и не оставляет временных файлов', function (): void {
+    $baseDir = sys_get_temp_dir().'/proxyma-transport-tmp-'.bin2hex(random_bytes(6));
+    $textDir = $baseDir.'/text';
+    $binaryDir = $baseDir.'/binary';
+
+    try {
+        $textTransport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, tempDir: $textDir);
+        $textResult = $textTransport->sendOnce($this->physicalCapability(
+            $this->physicalPrepared(responseProfile: new ResponseProfile('text')),
+        ));
+        expect($textResult->wasDelivered())->toBeTrue()
+            ->and(is_dir($textDir))->toBeFalse();
+
+        $binaryTransport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer, tempDir: $binaryDir);
+        $binaryResult = $binaryTransport->sendOnce($this->physicalCapability(
+            $this->physicalPrepared(responseProfile: new ResponseProfile('binary')),
+        ));
+        expect($binaryResult->wasDelivered())->toBeTrue()
+            ->and($binaryResult->response?->body)->toBeInstanceOf(BinaryBodyArtifact::class)
+            ->and(is_dir($binaryDir))->toBeTrue();
+
+        /** @var BinaryBodyArtifact $artifact */
+        $artifact = $binaryResult->response->body;
+        $uri = null;
+        $bytes = $artifact->accept(function ($stream) use (&$uri): string {
+            $uri = stream_get_meta_data($stream)['uri'] ?? null;
+
+            return (string) stream_get_contents($stream);
+        });
+        expect($bytes)->toBe('fixture-response')
+            ->and($uri)->toStartWith($binaryDir.'/pxm-resp-')
+            ->and(array_values(array_diff(scandir($binaryDir) ?: [], ['.', '..'])))->toBe([]);
+    } finally {
+        foreach ([$binaryDir, $textDir, $baseDir] as $dir) {
+            if (is_dir($dir)) {
+                foreach (glob($dir.'/*') ?: [] as $file) {
+                    @unlink($file);
+                }
+                @rmdir($dir);
+            }
+        }
+    }
+});
+
+it('переиспользует keep-alive соединение при совпадающем connectionReuseKey и сбрасывает пул при ошибке', function (): void {
+    $statsFile = sys_get_temp_dir().'/proxyma-keepalive-'.bin2hex(random_bytes(6)).'.json';
+    $script = <<<'PY'
+import json, socket, sys
+stats_path = sys.argv[1]
+srv = socket.socket()
+srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.bind(('127.0.0.1', 0))
+srv.listen(8)
+srv.settimeout(5)
+print(srv.getsockname()[1], flush=True)
+connections = 0
+requests = 0
+while requests < 4:
+    try:
+        conn, _ = srv.accept()
+    except TimeoutError:
+        break
+    connections += 1
+    conn.settimeout(2)
+    while requests < 4:
+        buf = b''
+        while b'\r\n\r\n' not in buf:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+        if not buf:
+            break
+        line = buf.split(b'\r\n', 1)[0].decode('latin1')
+        headers_part, _, rest = buf.partition(b'\r\n\r\n')
+        cl = 0
+        for h in headers_part.decode('latin1').split('\r\n')[1:]:
+            if h.lower().startswith('content-length:'):
+                cl = int(h.split(':', 1)[1].strip())
+        while len(rest) < cl:
+            chunk = conn.recv(cl - len(rest))
+            if not chunk:
+                break
+            rest += chunk
+        requests += 1
+        if '/truncated' in line:
+            conn.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 200\r\n\r\nshort')
+            conn.close()
+            break
+        body = f'ka-{requests}'.encode()
+        conn.sendall(f'HTTP/1.1 200 OK\r\nContent-Length: {len(body)}\r\nConnection: keep-alive\r\n\r\n'.encode() + body)
+    conn.close()
+with open(stats_path, 'w') as fh:
+    json.dump({'connections': connections, 'requests': requests}, fh)
+PY;
+    $proc = new Process(['python3', '-c', $script, $statsFile]);
+    $proc->setTimeout(10);
+    $proc->start();
+    try {
+        expect($proc->waitUntil(static fn ($type, $out): bool => trim($out) !== ''))->toBeTrue();
+        $port = (int) trim($proc->getOutput());
+
+        $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
+        $poolProp = new ReflectionProperty($transport, 'connections');
+        $pool = $poolProp->getValue($transport);
+
+        $firstRes = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/one', originPort: $port)));
+        expect($firstRes->wasDelivered())->toBeTrue()
+            ->and($firstRes->response?->body->bytes())->toBe('ka-1')
+            ->and($pool->count())->toBe(1);
+
+        // Second request shares the exact same route, origin, IP, and TLS trust (same connectionReuseKey).
+        $secondRes = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/two', originPort: $port)));
+        expect($secondRes->wasDelivered())->toBeTrue()
+            ->and($secondRes->response?->body->bytes())->toBe('ka-2')
+            ->and($pool->count())->toBe(1);
+
+        // Third request hits /truncated -> transport failure must evict & close pooled connection.
+        $truncRes = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/truncated', originPort: $port)));
+        expect($truncRes->failure)->toBe(TransportFailure::Truncated)
+            ->and($pool->count())->toBe(0);
+
+        // Fourth request opens a fresh connection and succeeds cleanly.
+        $fourthRes = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/four', originPort: $port)));
+        expect($fourthRes->wasDelivered())->toBeTrue()
+            ->and($fourthRes->response?->body->bytes())->toBe('ka-4')
+            ->and($pool->count())->toBe(1);
+
+        $proc->wait();
+        $stats = json_decode((string) file_get_contents($statsFile), true, flags: JSON_THROW_ON_ERROR);
+        expect($stats['requests'])->toBe(4)
+            ->and($stats['connections'])->toBe(2);
+    } finally {
+        if ($proc->isRunning()) {
+            $proc->stop(0.2, 9);
+        }
+        @unlink($statsFile);
+    }
 });

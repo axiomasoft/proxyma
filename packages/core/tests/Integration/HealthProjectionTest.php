@@ -320,3 +320,41 @@ it('profile_health audit event блокирует полный rollback и со�
     expect($this->table('audit_events')->where('entity_type', 'profile_health')->count())->toBe(1)
         ->and($this->table('catalog_command_receipts')->where('idempotency_key', $receiptKey)->count())->toBe(1);
 });
+
+it('HealthRepository::window() использует индекс observation_applications без JSONB фильтра по epochs и изолирует epochs', function (): void {
+    $this->reconfigureProxyma(['health.routeTargetConsecutive' => 100, 'health.routeTargetMinSample' => 3, 'health.routeTargetFailurePercent' => 50]);
+    $this->completion = $this->app->make(CompletionCoordinator::class);
+
+    $windowQueries = [];
+    $this->db->listen(function ($query) use (&$windowQueries): void {
+        if (str_contains($query->sql, 'pxm_observation_applications') && str_contains(strtolower($query->sql), 'join')) {
+            $windowQueries[] = $query->sql;
+        }
+    });
+
+    // Epoch 1: 2 failures + 1 success (total 3, 66% failures) -> opens route_target_health and advances epoch to 2.
+    $epoch1 = [$this->authorized(), $this->authorized(), $this->authorized()];
+    $stale = $this->authorized();
+    $this->completion->record($epoch1[0][1]->operation->operationId, $epoch1[0][1]->request->physicalAttemptId, AttemptResult::failed(TransportFailure::Timeout));
+    $this->completion->record($epoch1[1][1]->operation->operationId, $epoch1[1][1]->request->physicalAttemptId, AttemptResult::failed(TransportFailure::Timeout));
+    $this->completion->record($epoch1[2][1]->operation->operationId, $epoch1[2][1]->request->physicalAttemptId, $this->delivered());
+
+    expect($windowQueries)->not->toBeEmpty();
+    foreach ($windowQueries as $sql) {
+        expect($sql)->not->toContain("evidence->'epochs'");
+    }
+
+    // Move route_target_health to closed epoch 2 and verify epoch 1 rows + stale epoch 1 late receipt do NOT pollute epoch 2 window.
+    $this->table('route_target_health')->update(['state' => 'closed', 'health_epoch' => 2, 'consecutive_failures' => 0, 'open_until' => null]);
+    $this->completion->record($stale[1]->operation->operationId, $stale[1]->request->physicalAttemptId, AttemptResult::failed(TransportFailure::Timeout));
+    expect($this->table('route_target_health')->value('state'))->toBe('closed');
+
+    $epoch2 = $this->authorized();
+    $this->completion->record($epoch2[1]->operation->operationId, $epoch2[1]->request->physicalAttemptId, AttemptResult::failed(TransportFailure::Timeout));
+    expect($this->table('route_target_health')->value('state'))->toBe('closed')
+        ->and((int) $this->table('route_target_health')->value('health_epoch'))->toBe(2);
+
+    $index = $this->db->selectOne("SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'pxm_application_window_idx'");
+    expect($index)->not->toBeNull()
+        ->and($index->indexdef)->toContain('application_key', 'health_epoch', 'observation_id', 'reducer_allowed');
+});
