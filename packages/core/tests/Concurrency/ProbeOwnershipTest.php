@@ -87,7 +87,7 @@ function probeAwaitLock($test, Process $worker, string $label): void
 }
 
 it('два независимых PostgreSQL процесса получают ровно одного владельца всего compound set', function (): void {
-    $this->healthUnknown();
+    $this->healthUnknown(['profile_health', 'route_health', 'route_target_health', 'target_health']);
     $one = $this->quotaIntent(purpose: DemandPurpose::Probe);
     $two = $this->quotaIntent(purpose: DemandPurpose::Probe);
     $gate = $this->probeBarrier->prepare('SELECT pg_advisory_lock(hashtextextended(?,0))');
@@ -112,14 +112,14 @@ it('два независимых PostgreSQL процесса получают �
         ->and($this->table('attempts')->count())->toBe(0);
     $winner = $results[0]['status'] === 'claimed' ? $one : $two;
     $token = $winner['operation']->probeToken->value;
-    foreach (['route_health', 'route_target_health', 'target_health'] as $scope) {
+    foreach (['profile_health', 'route_health', 'route_target_health', 'target_health'] as $scope) {
         expect($this->table($scope)->value('state'))->toBe('half_open')->and($this->table($scope)->value('probe_token'))->toBe($token);
     }
     $prepared = $this->sendProbe($winner);
     [, $input] = $prepared;
     expect($this->physical->sends)->toBe(1)->and($this->table('quota_reservations')->where('state', 'consumed')->count())->toBe(4);
     $this->completion->record($input->operation->operationId, $input->request->physicalAttemptId, $this->delivered());
-    foreach (['route_health', 'route_target_health', 'target_health'] as $scope) {
+    foreach (['profile_health', 'route_health', 'route_target_health', 'target_health'] as $scope) {
         expect($this->table($scope)->value('state'))->toBe('closed')->and($this->table($scope)->value('probe_token'))->toBeNull();
     }
 });
@@ -164,6 +164,19 @@ it('admission отвергает token без claim, extra или missing scope 
     expect(fn () => $this->quotaPrepared(intent: $intent))->toThrow(AdmissionRejected::class);
     expect($this->accounting())->toBe($before)->and($this->quotaCounts())->toBe($quotas)->and($this->table('attempts')->count())->toBe(0);
 })->with(['epoch', 'missing', 'token', 'claim', 'extra']);
+
+it('профиль восстанавливается после своей пробы при действующей ревизии и подтверждённой доставке', function (bool $changeProfile, int $status, string $state): void {
+    $this->healthUnknown(['profile_health']);
+    [$intent, $claim] = $this->healthProbe();
+    $profileHealth = $this->table('profile_health')->sole();
+    expect(array_keys($claim->epochs->epochs))->toBe(['profile_health:'.$profileHealth->id]);
+    [, $input] = $this->sendProbe($intent);
+    if ($changeProfile) {
+        $this->table('route_profiles')->where('id', $profileHealth->profile_id)->increment('revision');
+    }
+    $this->completion->record($input->operation->operationId, $input->request->physicalAttemptId, $this->healthResponse($status, null));
+    expect($this->table('profile_health')->value('state'))->toBe($state);
+})->with([[false, 200, 'closed'], [true, 200, 'half_open'], [false, 503, 'unknown']]);
 
 it('точный subset закрывает только claimed circuit и расходует общие плюс probe quotas ровно один раз', function (): void {
     $this->healthUnknown(['route_target_health']);

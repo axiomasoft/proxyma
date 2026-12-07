@@ -106,7 +106,9 @@ class OperationsQuery
     {
         return match ($kind) {
             'budgets' => ['budgets', ['id', 'scope_key', 'revision', 'emission_interval_us', 'burst', 'max_inflight', 'inflight', 'tat', 'send_tat', 'cooldown_until', 'hour_limit', 'day_limit', 'quota_policy_key', 'traffic_parent_id']],
-            'health' => [$scope->value, ['id', ...($scope !== HealthScope::Target ? ['route_id'] : []), ...($scope !== HealthScope::Route ? ['target_id'] : []), 'state', 'state_version', 'health_epoch', 'reason_code', 'open_until', 'probe_until']],
+            'health' => [$scope->value, ['id', ...match ($scope) {
+                HealthScope::Profile => ['profile_id'], HealthScope::Route => ['route_id'], HealthScope::RouteTarget => ['route_id', 'target_id'], HealthScope::Target => ['target_id']
+            }, 'state', 'state_version', 'health_epoch', 'reason_code', 'open_until', 'probe_until']],
             'attempts' => ['attempts', ['id', 'operation_id', 'physical_attempt_id', 'status', 'authorized_at', 'completed_at']],
             'audit' => ['audit_events', ['id', 'entity_type', 'entity_id', 'event_kind', 'ability', 'previous_revision', 'revision', 'actor_type', 'actor_id', 'reason', 'created_at']],
             default => throw new InvalidArgumentException('Unknown operations section.'),

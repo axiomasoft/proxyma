@@ -1,6 +1,7 @@
 <x-filament-panels::page>
     <p>Route hold, route/target pair hold и target hold независимы. Reset возвращает unknown и не снимает quota cooldown.</p>
     <div class="flex gap-2">
+        <x-filament::button wire:click="chooseScope('profile_health')">Profile hold</x-filament::button>
         <x-filament::button wire:click="chooseScope('route_health')">Route hold</x-filament::button>
         <x-filament::button wire:click="chooseScope('route_target_health')">Pair hold</x-filament::button>
         <x-filament::button wire:click="chooseScope('target_health')">Target hold</x-filament::button>

@@ -19,14 +19,16 @@ final readonly class ProbeClaim
     public function __construct(public Uuid $token, array $epochs, public DateTimeImmutable $until,
         public DemandPurpose $purpose = DemandPurpose::Probe)
     {
-        if ($epochs === [] || $purpose !== DemandPurpose::Probe || count($epochs) > 3) {
+        if ($epochs === [] || $purpose !== DemandPurpose::Probe) {
             throw new InvalidArgumentException('A probe requires a nonempty exact scope set and probe purpose.');
         }
+        $scopes = [];
         foreach ($epochs as $key => $epoch) {
             [$scope, $id] = array_pad(explode(':', $key, 2), 2, '');
-            if (HealthScope::tryFrom($scope) === null || $epoch < 1) {
+            if (HealthScope::tryFrom($scope) === null || isset($scopes[$scope]) || $epoch < 1) {
                 throw new InvalidArgumentException('Invalid probe scope or epoch.');
             }
+            $scopes[$scope] = true;
             new Uuid($id);
         }
         $this->epochs = new HealthEpochMap($epochs);

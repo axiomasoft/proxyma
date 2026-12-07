@@ -103,7 +103,7 @@ final readonly class PermitRepository
             [$kind, $id] = array_pad(explode(':', $key, 2), 2, '');
             $name = match ($kind) {
                 'profile' => 'route_profiles', 'route' => 'routes', 'endpoint' => 'endpoints', 'target' => 'targets',
-                'route_health', 'route_target_health', 'target_health' => $kind, 'operation' => 'operations', default => null,
+                'profile_health', 'route_health', 'route_target_health', 'target_health' => $kind, 'operation' => 'operations', default => null,
             };
             if ($kind === 'head') {
                 continue;
@@ -130,17 +130,19 @@ final readonly class PermitRepository
         }
         foreach (RowValues::assoc($safeSnapshot['epochs'] ?? []) as $key => $epoch) {
             [$name, $id] = explode(':', $key, 2);
-            if (! in_array($name, ['route_health', 'route_target_health', 'target_health'], true)) {
+            if (! in_array($name, ['profile_health', 'route_health', 'route_target_health', 'target_health'], true)) {
                 throw new AdmissionRejected('invalid_health_evidence');
             }
             $checks[] = "EXISTS (SELECT 1 FROM {$t[$name]} h WHERE h.id=? AND h.health_epoch=?)";
             $bindings[] = $id;
             $bindings[] = RowValues::int($epoch);
         }
-        foreach (['route_health', 'route_target_health', 'target_health'] as $name) {
-            $checks[] = "NOT EXISTS (SELECT 1 FROM {$t[$name]} h WHERE ".($name === 'target_health' ? 'h.target_id=p.target_id' : 'h.route_id=p.route_id')
-                .($name === 'route_target_health' ? ' AND h.target_id=p.target_id' : '')
-                ." AND (h.state NOT IN ('closed','half_open') OR (h.state='half_open' AND
+        foreach (['profile_health', 'route_health', 'route_target_health', 'target_health'] as $name) {
+            $checks[] = "NOT EXISTS (SELECT 1 FROM {$t[$name]} h WHERE ".match ($name) {
+                'profile_health' => 'h.profile_id=o.profile_id', 'target_health' => 'h.target_id=p.target_id', default => 'h.route_id=p.route_id',
+            }
+            .($name === 'route_target_health' ? ' AND h.target_id=p.target_id' : '')
+            ." AND (h.state NOT IN ('closed','half_open') OR (h.state='half_open' AND
                     (h.probe_token IS DISTINCT FROM ?::uuid OR h.probe_until <= n.t))))";
             $bindings[] = $owner->probeToken?->value;
         }
