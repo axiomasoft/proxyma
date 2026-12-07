@@ -42,6 +42,12 @@ final readonly class StrategyRegistry
             ['uniform_random', 'least_recent_authorized', 'budget_aware_random']);
     }
 
+    /** @return list<string> */
+    public function keys(): array
+    {
+        return array_keys($this->strategies);
+    }
+
     public function get(string $id): RouteSelectionStrategy
     {
         return $this->strategies[$id] ?? throw new InvalidArgumentException('Unknown route strategy ID.');

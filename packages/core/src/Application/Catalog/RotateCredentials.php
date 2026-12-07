@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Proxyma\Application\Catalog;
 
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\QueryException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\CatalogAccess;
@@ -11,6 +12,7 @@ use Proxyma\Contracts\Catalog\CatalogMutationFence;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Catalog\CredentialRef;
 use Proxyma\Domain\Catalog\Endpoint;
+use Proxyma\Domain\Catalog\Events\EndpointCredentialsRotated;
 use Proxyma\Domain\Execution\ResolvedSecret;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
@@ -53,8 +55,9 @@ final readonly class RotateCredentials
         $secret = new ResolvedSecret(new CredentialRef(Uuid::random()->value, $version + 1), $username, $password);
         $hash = $this->secrets->commandHash([$ability, $tenant->value, $endpointId->value, $actor, $username, $password]);
         $ciphertext = $this->secrets->encrypt($tenant, $secret);
+        $replayed = false;
         try {
-            $row = $db->transaction(function () use ($db, $t, $ability, $tenant, $endpointId, $actor, $idempotencyKey, $secret, $hash, $ciphertext, $version): object {
+            $row = $db->transaction(function () use ($db, $t, $ability, $tenant, $endpointId, $actor, $idempotencyKey, $secret, $hash, $ciphertext, $version, &$replayed): object {
                 (app()->bound(CatalogMutationFence::class) ? app(CatalogMutationFence::class) : new StandaloneCatalogMutationFence)->lock($db, $actor);
                 new CatalogProvisioner($db)->lockCatalog($tenant);
                 $receipt = $db->table($t['catalog_command_receipts'])->where('tenant_key', $tenant->value)
@@ -63,6 +66,7 @@ final readonly class RotateCredentials
                     if (! hash_equals(RowValues::colStr($receipt, 'command_hash'), $hash)) {
                         throw new CatalogConflict('Idempotency key was used for another command.');
                     }
+                    $replayed = true;
 
                     return RowValues::object(json_decode(RowValues::colStr($receipt, 'result'), false, 512, JSON_THROW_ON_ERROR));
                 }
@@ -92,6 +96,11 @@ final readonly class RotateCredentials
             throw new CatalogStorageFailure;
         }
 
-        return CatalogRowMapper::endpoint($row);
+        $endpoint = CatalogRowMapper::endpoint($row);
+        if (! $replayed && app()->bound(Dispatcher::class)) {
+            app(Dispatcher::class)->dispatch(new EndpointCredentialsRotated($endpoint, $version, $actor));
+        }
+
+        return $endpoint;
     }
 }
