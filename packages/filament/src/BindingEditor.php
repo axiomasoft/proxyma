@@ -124,7 +124,9 @@ class BindingEditor
 
         try {
             $prepared = $this->packmanEditor($target, $panel, null, $projectedCache)->prepareSave(
-                data: [...$data, 'context' => $innerContext],
+                // Filament 5.12+ does not dehydrate disabled fields; when every field is locked the whole
+                // `fields` container disappears, so treat it as "nothing submitted" and let authorization decide.
+                data: [...$data, 'fields' => $data['fields'] ?? [], 'context' => $innerContext],
                 expectedTenantId: $expectedTenant->value,
                 descriptorRules: $descriptorRules,
             );
