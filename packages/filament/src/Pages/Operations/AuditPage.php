@@ -65,12 +65,14 @@ class AuditPage extends OperationsPage
                 ->fontFamily('mono')
                 ->size('xs')
                 ->copyable()
+                ->tooltip(static fn (?string $state): ?string => $state)
                 ->limit(16),
             TextColumn::make('reason')
                 ->label('Причина (SHA-256)')
                 ->fontFamily('mono')
                 ->size('xs')
                 ->copyable()
+                ->tooltip(static fn (?string $state): ?string => $state)
                 ->limit(16),
         ];
     }

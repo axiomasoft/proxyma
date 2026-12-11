@@ -108,17 +108,17 @@ it('регистрирует operator pages без запросов при со�
         ->and($queries)->toBe([]);
 });
 
-it('показывает safe empty state и запрещает доступ при default deny', function (string $page, string $kind, string $empty): void {
+it('показывает safe empty state и запрещает доступ при default deny', function (string $page, string $kind): void {
     $this->useTenant(new TenantKey('empty-tenant'));
-    Livewire::test($page)->assertSee($empty);
+    Livewire::test($page)->assertSee(__('proxyma-filament::proxyma.pages.'.$kind.'.empty'));
     $this->permissions(fn (): bool => false);
     expect(fn () => app(OperationsQuery::class)->page($kind))->toThrow(AuthorizationDenied::class);
     Livewire::test($page)->assertForbidden();
 })->with([
-    [BudgetsPage::class, 'budgets', 'Нет доступных бюджетов'],
-    [HealthPage::class, 'health', 'Нет доступных health scopes'],
-    [AttemptsPage::class, 'attempts', 'Нет доступных попыток'],
-    [AuditPage::class, 'audit', 'Нет доступных событий аудита'],
+    [BudgetsPage::class, 'budgets'],
+    [HealthPage::class, 'health'],
+    [AttemptsPage::class, 'attempts'],
+    [AuditPage::class, 'audit'],
 ]);
 
 it('разделяет consumed reserved fixed UTC windows GCRA и lease inflight', function (): void {

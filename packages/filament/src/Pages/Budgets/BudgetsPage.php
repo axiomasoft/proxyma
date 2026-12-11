@@ -111,6 +111,7 @@ class BudgetsPage extends OperationsPage
 
                     return self::formatQuotas($quotas);
                 })
+                ->placeholder('Не настроена (остальные ограничения действуют)')
                 ->wrap(),
             TextColumn::make('next_eligible_at')
                 ->label('Доступен с (UTC)')

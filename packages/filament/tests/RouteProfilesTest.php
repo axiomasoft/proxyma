@@ -71,7 +71,7 @@ it('устаревшая форма membership получает conflict без 
     $stale = Livewire::test(RouteProfiles::class)->call('edit', $catalog['profile']->value);
     $first->set('data.member_route_ids', [])->set('data.reason', 'Запрет')->call('save')->assertHasNoErrors();
     $stale->set('data.reason', 'Старый состав')->call('save')->assertHasErrors(['data'])->assertSet('revision', 1)
-        ->assertSee('Перезагрузите запись');
+        ->assertSee(__('proxyma-filament::proxyma.common.conflict'));
     $profile = app(CatalogQueries::class)->findProfile($this->tenant, $catalog['profile']);
     expect($profile->revision)->toBe(2)->and($profile->memberRouteIds)->toBe([]);
 });

@@ -38,12 +38,14 @@ afterEach(function (): void {
 });
 
 it('executes all 7 CatalogQueries v1.1 methods and inspectRoutesHealth on PostgreSQL 17 without audit spam', function (): void {
-    $c = $this->provision();
+    $c = $this->catalog;
     $commands = $this->commands();
     $queries = $this->app->make(CatalogQueries::class);
     $diagnostics = $this->app->make(DiagnosticsQueries::class);
     $lazy = new LazyDiagnosticsQueries(fn (): DiagnosticsQueries => $diagnostics);
 
+    $ep1 = Uuid::random();
+    $commands->upsertEndpoint(new UpsertEndpointCommand($ep1, $this->tenant, ProxyProtocol::Http, 'ep1.example.test', 8080, null, $this->actor()));
     $ep2 = Uuid::random();
     $commands->upsertEndpoint(new UpsertEndpointCommand($ep2, $this->tenant, ProxyProtocol::Http, 'ep2.example.test', 8080, null, $this->actor()));
     $r2 = Uuid::random();
@@ -59,7 +61,7 @@ it('executes all 7 CatalogQueries v1.1 methods and inspectRoutesHealth on Postgr
         ->and(array_keys($queries->routesForEndpoints($this->tenant, [$ep2])))->toBe([$ep2->value])
         ->and(array_map(static fn ($p): string => $p->profileKey, $queries->listActiveProfiles($this->tenant)))->toEqualCanonicalizing(['default', 'pool-two'])
         ->and($queries->listActiveRoutes($this->tenant, RouteKind::Proxy))->toHaveCount(1)
-        ->and(array_keys($queries->findEndpointsByIds($this->tenant, [$c['endpoint'], $ep2])))->toEqualCanonicalizing([$c['endpoint']->value, $ep2->value]);
+        ->and(array_keys($queries->findEndpointsByIds($this->tenant, [$ep1, $ep2])))->toEqualCanonicalizing([$ep1->value, $ep2->value]);
 
     $healthMap = $this->db->transaction(fn (): array => $lazy->inspectRoutesHealth($this->tenant, [$c['route'], $r2]));
     expect($healthMap)->toHaveKeys([$c['route']->value, $r2->value])

@@ -105,7 +105,7 @@ function makeExecutorForTest(
     array $script,
     ?OutcomePolicyRegistry $outcomes = null,
     array $privateTargets = [],
-    array $dnsRecords = ['example.test' => ['93.184.216.34'], 'proxy.test' => ['198.51.100.10']],
+    array $dnsRecords = ['example.test' => ['93.184.216.34'], 'proxy.test' => ['93.184.216.35']],
     array $secrets = [],
 ): OutboundExecutor {
     return (function () use ($script, $outcomes, $privateTargets, $dnsRecords, $secrets): OutboundExecutor {

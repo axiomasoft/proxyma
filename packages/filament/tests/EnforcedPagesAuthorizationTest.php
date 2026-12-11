@@ -111,11 +111,11 @@ it('denies Livewire hydration under ->enforce() when user logs out mid-session o
     $component->call('changePage', 2)->assertForbidden();
 
     $this->prepareFilament();
-    Gate::define('pages.proxyma-endpoints', static fn (): bool => false);
+    Gate::define('pages.endpoints', static fn (): bool => false);
     expect(Endpoints::canAccess())->toBeFalse();
     Livewire::test(Endpoints::class)->assertForbidden();
 
-    Gate::define('pages.proxyma-endpoints', static fn (): bool => true);
+    Gate::define('pages.endpoints', static fn (): bool => true);
     ProxymaPlugin::get()->guardPanel('missing-guard-panel')->enforce();
     expect(Endpoints::canAccess())->toBeFalse();
     Livewire::test(Endpoints::class)->assertForbidden();
