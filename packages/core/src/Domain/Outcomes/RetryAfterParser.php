@@ -18,7 +18,9 @@ use Proxyma\Domain\Execution\RetryAt;
 final readonly class RetryAfterParser
 {
     private const array HTTP_DATE_FORMATS = [
-        DateTimeInterface::RFC7231,
+        // IMF-fixdate, the value of DateTimeInterface::RFC7231; the constant is deprecated since PHP 8.5
+        // and its notice on stdout breaks JSON-speaking workers within the declared PHP <8.7 range.
+        'D, d M Y H:i:s \\G\\M\\T',
         DateTimeInterface::RFC1123,
         DateTimeInterface::RFC1036,
         DateTimeInterface::RFC850,
