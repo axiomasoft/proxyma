@@ -21,9 +21,11 @@ on:
       check:
         type: string
         default: all
+      # String, not number: a number-typed dispatch input reaches the caller as a string, and
+      # passing it into a number-typed call input fails the run ("Unexpected value '5'").
       flaky-runs:
-        type: number
-        default: 5
+        type: string
+        default: '5'
 
 permissions:
   contents: read
