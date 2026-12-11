@@ -110,8 +110,7 @@ class Routes extends CatalogPage
                     ->getOptionLabelUsing(fn (mixed $value): ?string => is_string($value) ? app(CatalogBrowser::class)->optionLabel('endpoint', $value) : null)
                     ->required(fn (Get $get): bool => $get('kind') === 'proxy')
                     ->prohibited(fn (Get $get): bool => $get('kind') === 'direct')
-                    ->visible(fn (Get $get): bool => $get('kind') !== 'direct')
-                    ->helperText('Физический прокси-сервер, через который пойдёт трафик.'),
+                    ->helperText('Физический прокси-сервер, через который пойдёт трафик. Для прямого выхода поле должно быть пустым.'),
                 TextInput::make('egress_key')
                     ->label('Выходной пул (egress / NAT)')
                     ->placeholder('например: pool:provider-a')

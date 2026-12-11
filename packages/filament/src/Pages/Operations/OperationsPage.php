@@ -167,7 +167,7 @@ abstract class OperationsPage extends Page implements HasTable
     public function table(Table $table): Table
     {
         return $table
-            ->records(fn (array $filters, int $page, int $recordsPerPage): Paginator => app(OperationsQuery::class)->page(
+            ->records(fn (?array $filters, int $page, int $recordsPerPage): Paginator => app(OperationsQuery::class)->page(
                 static::$kind,
                 page: $page,
                 healthScope: $this->selectedHealthScope(),
@@ -183,8 +183,8 @@ abstract class OperationsPage extends Page implements HasTable
             ->striped();
     }
 
-    /** @param array<mixed> $filters */
-    private static function scopeFilterValue(array $filters): ?string
+    /** @param array<mixed>|null $filters */
+    private static function scopeFilterValue(?array $filters): ?string
     {
         $scope = $filters['scope'] ?? null;
         $value = is_array($scope) ? ($scope['value'] ?? null) : null;

@@ -99,7 +99,7 @@ class BudgetsPage extends OperationsPage
                 ->color(static fn (mixed $state, array $record): string => FilamentValue::int($state) >= FilamentValue::int($record['max_inflight'] ?? PHP_INT_MAX) ? 'danger' : 'success'),
             TextColumn::make('quotas')
                 ->label('Календарные квоты UTC')
-                ->formatStateUsing(static fn (mixed $state, array $record): string => self::formatQuotas($record['quotas'] ?? []))
+                ->state(static fn (array $record): string => self::formatQuotas($record['quotas'] ?? []))
                 ->wrap(),
             TextColumn::make('next_eligible_at')
                 ->label('Доступен с (UTC)')

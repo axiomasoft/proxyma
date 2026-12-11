@@ -64,14 +64,12 @@ class AuditPage extends OperationsPage
                 ->label('Исполнитель (SHA-256)')
                 ->fontFamily('mono')
                 ->size('xs')
-                ->copyable()
-                ->limit(16),
+                ->copyable(),
             TextColumn::make('reason')
                 ->label('Причина (SHA-256)')
                 ->fontFamily('mono')
                 ->size('xs')
-                ->copyable()
-                ->limit(16),
+                ->copyable(),
         ];
     }
 }
