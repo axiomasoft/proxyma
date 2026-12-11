@@ -56,6 +56,7 @@ it('latestStart после authorization запрещает activation или ph
     expect($this->table('attempts')->value('dispatch_outcome'))->toBe('not_dispatched')
         ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2)
         ->and(fn () => $this->claims->claim(...$prepared))->toThrow(AdmissionRejected::class, 'already_claimed');
+    $this->assertLeaseReleased();
 })->with([true, false]);
 
 it('active SQL transaction запрещает physical preparation и consume без socket bytes', function (): void {

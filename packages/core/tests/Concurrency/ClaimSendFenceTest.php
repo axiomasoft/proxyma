@@ -184,7 +184,7 @@ it('worker после commit ждёт за latestStart и не отправля�
         $worker->start();
         awaitClaimBlock($this, 1);
         expect($this->table('attempts')->count())->toBe(1);
-        $charged = $this->accounting();
+        $charged = $this->sendDebt();
         $until = hrtime(true) + 3_000_000_000;
         do {
             $q = $this->observer->prepare('SELECT clock_timestamp() > ?::timestamptz');
@@ -198,9 +198,10 @@ it('worker после commit ждёт за latestStart и не отправля�
         expect($expired)->toBeTrue();
         $this->barrier->commit();
         $result = claimResult($worker);
-        expect($result['status'])->toBe('expired')->and($result['bytes'])->toBe(0)->and($this->accounting())->toBe($charged)
+        expect($result['status'])->toBe('expired')->and($result['bytes'])->toBe(0)->and($this->sendDebt())->toBe($charged)
             ->and($this->table('permits')->value('state'))->toBe('unknown_after_authorization')
             ->and($this->table('attempts')->value('dispatch_outcome'))->toBe('not_dispatched');
+        $this->assertLeaseReleased();
     } finally {
         if ($this->barrier->inTransaction()) {
             $this->barrier->rollBack();

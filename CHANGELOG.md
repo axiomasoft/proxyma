@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Поздний отказ отправки после `latestStart` (`dispatch_outcome=not_dispatched`) сразу освобождает lease permit (`lease_released_at`, `inflight`), а не ждёт reconciler после `expires_at`; send debt и израсходованная quota не возвращаются.
 - Временная занятость send budget откладывает запрос с `rate_limit` после отмены неотправленного permit, не переводя его в постоянный configuration hold.
 
 ### Added

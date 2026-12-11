@@ -29,6 +29,7 @@ use Proxyma\Domain\Execution\SealedWire;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Health\HealthEpochMap;
 use Proxyma\Domain\Panels\ExtensionKind;
+use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Admission\ReservationCatalogLocks;
 use Proxyma\Infrastructure\Database\BudgetRepository;
 use Proxyma\Infrastructure\Database\DatabaseClock;
@@ -36,6 +37,7 @@ use Proxyma\Infrastructure\Database\DemandRepository;
 use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Infrastructure\Database\PermitRepository;
 use Proxyma\Infrastructure\Database\QuotaRepository;
+use Proxyma\Infrastructure\Database\ReconcileRepository;
 use Proxyma\Infrastructure\Health\ProbeClaims;
 use Proxyma\Internal\Database\RowValues;
 use stdClass;
@@ -52,6 +54,8 @@ final class ClaimSend
 
     private readonly QuotaRepository $quotas;
 
+    private readonly ReconcileRepository $reconcile;
+
     /**
      * @param  list<string>  $guardIds
      * @param  list<string>  $cooldownScopes
@@ -66,6 +70,7 @@ final class ClaimSend
         private readonly array $contributorIds = [])
     {
         $this->quotas = $quotaRepository ?? new QuotaRepository($transactions->scope);
+        $this->reconcile = new ReconcileRepository($transactions->scope, $locks, $demands, $budgets, $this->quotas);
         $this->pending = new WeakMap;
         $this->startBounds = new WeakMap;
     }
@@ -287,7 +292,7 @@ final class ClaimSend
             $input->policy->outcomePolicyKey, new HealthEpochMap($evidence['epochs']), $owner, $input->request->fingerprint(),
             min($latestStart, $candidate->conservativeLatestStartNs($input->request->timeouts->totalWithCleanupMarginNs())));
         $this->pending[$candidate] = [$wire, $snapshot];
-        $this->transactions->bindAuthorization($candidate, $snapshot, fn () => $this->recordNoDispatch($candidate), $wire, $this->sealer);
+        $this->transactions->bindAuthorization($candidate, $snapshot, fn () => $this->recordNoDispatch($candidate, $tenant), $wire, $this->sealer);
 
         return $candidate;
     }
@@ -299,16 +304,29 @@ final class ClaimSend
         return $this->transactions->activate($candidate, $wire->request, $snapshot);
     }
 
-    /** Late refusal is a durable fact, independent of a still-live owner. No refund or new claim. */
-    private function recordNoDispatch(ClaimCandidate $candidate): void
+    /**
+     * Late refusal is a durable fact, independent of a still-live owner. No refund of send debt or new claim:
+     * tat, send_tat and consumed quota stay spent. Only the lease is released, because the refusal proves
+     * that no byte left the process, so nothing can still be in flight under this permit. Without the
+     * release the budget would stay inflight until the reconciler reaps the permit after expires_at.
+     */
+    private function recordNoDispatch(ClaimCandidate $candidate, TenantKey $tenant): void
     {
-        $scope = $this->transactions->scope;
-        $scope->assertOutsideTransaction();
-        $db = $scope->connection;
-        $t = PackageSchema::tables($db);
-        $db->transaction(function () use ($db, $t, $candidate): void {
-            $db->table($t['operations'])->where('id', $candidate->operationId->value)->lockForUpdate()->first();
-            $permit = $db->table($t['permits'])->where('id', $candidate->permitId->value)->lockForUpdate()->first();
+        $this->transactions->scope->assertOutsideTransaction();
+        $this->transactions->run(function (LockedTransactionContext $tx) use ($candidate, $tenant): void {
+            $db = $this->transactions->scope->connection;
+            $t = PackageSchema::tables($db);
+            $root = $this->reconcile->root($tenant, $candidate->operationId->value, $tx);
+            if ($root === null) {
+                return;
+            }
+            $state = $this->reconcile->lockSubset($root, $tx);
+            $permit = null;
+            foreach ($state['permits'] as $row) {
+                if (RowValues::colStr($row, 'id') === $candidate->permitId->value) {
+                    $permit = $row;
+                }
+            }
             if ($permit === null || RowValues::colStr($permit, 'state') !== 'authorized') {
                 return;
             }
@@ -318,6 +336,7 @@ final class ClaimSend
             $db->table($t['attempts'])->where('permit_id', $permitId)->where('status', 'authorized')->update([
                 'status' => 'unknown_after_authorization', 'dispatch_refused_at' => $db->raw('clock_timestamp()'),
                 'dispatch_outcome' => 'not_dispatched']);
+            $this->reconcile->release($permit, $state);
         });
     }
 }
