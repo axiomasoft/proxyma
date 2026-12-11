@@ -30,6 +30,9 @@ class Endpoints extends CatalogPage
 {
     protected static string $kind = 'endpoint';
 
+    /** Stable host-facing gate key (`pages.proxyma-endpoints`); the URL slug is built separately by getSlug(). */
+    protected static ?string $packmanKey = 'proxyma-endpoints';
+
     /** @var array<string, mixed> */
     public array $credentialData = [];
 

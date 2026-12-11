@@ -24,6 +24,9 @@ class Routes extends CatalogPage
 {
     protected static string $kind = 'route';
 
+    /** Stable host-facing gate key (`pages.proxyma-routes`); the URL slug is built separately by getSlug(). */
+    protected static ?string $packmanKey = 'proxyma-routes';
+
     #[Override]
     public function getTitle(): string
     {

@@ -23,6 +23,9 @@ class RouteProfiles extends CatalogPage
 {
     protected static string $kind = 'profile';
 
+    /** Stable host-facing gate key (`pages.proxyma-profiles`); the URL slug is built separately by getSlug(). */
+    protected static ?string $packmanKey = 'proxyma-profiles';
+
     #[Override]
     public function getTitle(): string
     {
