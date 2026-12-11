@@ -81,6 +81,38 @@ class ContractTest(unittest.TestCase):
         self.assertEqual(contract.triggers(GOOD_WORKFLOW), {'push', 'pull_request', 'workflow_dispatch'})
         self.assertEqual(contract.top_level_jobs(GOOD_WORKFLOW), ['a'])
 
+    def gate_and_deep(self, quality: str, deep: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            original, contract.WORKFLOWS = contract.WORKFLOWS, Path(folder)
+            try:
+                (Path(folder) / 'quality.yml').write_text(quality)
+                (Path(folder) / 'deep-checks.yml').write_text(deep)
+                found: list[str] = []
+                contract.check_ci(found)
+                contract.check_deep(found)
+                return found
+            finally:
+                contract.WORKFLOWS = original
+
+    def test_gate_needs_every_job_but_the_on_demand_deep_call(self):
+        jobs = GOOD_WORKFLOW + """  deep-checks:
+    if: inputs.deep-checks != 'none'
+    uses: ./.github/workflows/deep-checks.yml
+  b:
+    runs-on: ubuntu-latest
+  ci-gate:
+    if: always()
+    needs: [a{extra}]
+"""
+        deep = 'on:\n  workflow_dispatch:\n  workflow_call:\njobs:\n'
+        self.assertEqual(self.gate_and_deep(jobs.replace('{extra}', ', b'), deep), [])
+        self.assertTrue(any("missing ['b']" in p for p in self.gate_and_deep(jobs.replace('{extra}', ''), deep)))
+
+    def test_deep_checks_never_run_on_push(self):
+        quality = GOOD_WORKFLOW + '  ci-gate:\n    if: always()\n    needs: [a]\n'
+        found = self.gate_and_deep(quality, 'on:\n  workflow_dispatch:\n  push:\njobs:\n')
+        self.assertTrue(any('deep-checks.yml must be triggered' in p for p in found))
+
     def test_repository_passes_its_own_contract(self):
         self.assertEqual(contract.main(), 0)
 

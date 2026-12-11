@@ -7,8 +7,9 @@
   * every third-party action is pinned to a full commit SHA with a version comment, and every
     checkout drops its credentials;
   * every workflow declares top-level `permissions:` and a cancel-in-progress `concurrency:`;
-  * ci.yml keeps its push/pull_request triggers and its final `ci-gate` needs every other job;
-  * deep-checks.yml runs on workflow_dispatch only;
+  * quality.yml keeps its push/pull_request triggers and its final `ci-gate` needs every other job
+    (except the on-demand call into deep-checks.yml);
+  * deep-checks.yml runs on workflow_dispatch (or a workflow_call from a dispatch) only;
   * downloads in workflows and the rig Dockerfile use https.
 
 Text checks on purpose: the runner image has no YAML library, and these rules are line-shaped.
@@ -88,22 +89,23 @@ def check_file(path: Path, problems: list[str], workflow: bool | None = None) ->
 
 
 def check_ci(problems: list[str]) -> None:
-    ci = WORKFLOWS / 'ci.yml'
+    ci = WORKFLOWS / 'quality.yml'
     if not ci.is_file():
-        problems.append('.github/workflows/ci.yml is missing')
+        problems.append('.github/workflows/quality.yml is missing')
         return
     text = ci.read_text()
     missing = {'push', 'pull_request', 'workflow_dispatch'} - triggers(text)
     if missing:
-        problems.append(f'ci.yml must keep its triggers: missing {sorted(missing)}')
+        problems.append(f'quality.yml must keep its triggers: missing {sorted(missing)}')
     jobs = top_level_jobs(text)
     if 'ci-gate' not in jobs:
-        problems.append('ci.yml needs a final ci-gate job')
+        problems.append('quality.yml needs a final ci-gate job')
         return
     gate = text[text.index('\n  ci-gate:'):]
     needs = re.search(r'needs:\s*\[([^\]]*)\]', gate)
     listed = {item.strip() for item in needs.group(1).split(',')} if needs else set()
-    absent = set(jobs) - {'ci-gate'} - listed
+    on_demand = {job for job in jobs if re.search(rf'^  {re.escape(job)}:\n(?:    .*\n|\s*\n)*?    uses: \./\.github/workflows/deep-checks\.yml', text, re.MULTILINE)}
+    absent = set(jobs) - {'ci-gate'} - on_demand - listed
     if absent:
         problems.append(f'ci-gate must need every job; missing {sorted(absent)}')
     if 'if: always()' not in gate:
@@ -114,8 +116,8 @@ def check_deep(problems: list[str]) -> None:
     deep = WORKFLOWS / 'deep-checks.yml'
     if not deep.is_file():
         problems.append('.github/workflows/deep-checks.yml is missing')
-    elif triggers(deep.read_text()) != {'workflow_dispatch'}:
-        problems.append('deep-checks.yml must be triggered by workflow_dispatch only')
+    elif 'workflow_dispatch' not in (found := triggers(deep.read_text())) or found - {'workflow_dispatch', 'workflow_call'}:
+        problems.append('deep-checks.yml must be triggered by workflow_dispatch (and workflow_call) only')
 
 
 def main() -> int:

@@ -15,6 +15,15 @@ on:
         description: 'How many times the flaky report repeats the PostgreSQL suites (1-50)'
         type: number
         default: 5
+  # Same inputs for quality.yml's on-demand `deep-checks` job; still never on push or a schedule.
+  workflow_call:
+    inputs:
+      check:
+        type: string
+        default: all
+      flaky-runs:
+        type: number
+        default: 5
 
 permissions:
   contents: read

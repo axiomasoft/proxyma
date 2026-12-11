@@ -1,20 +1,31 @@
-name: CI
+name: quality
 
 # Job graph: a fast preflight (contract, workflow audit, Composer, lint, tool tests) gates four
 # independent jobs that run in parallel; `ci-gate` is the single required check. Slow, noisy
 # checks (mutation, repeated runs, forward compatibility) live in deep-checks.yml and start by
-# hand only. See docs/testing.md, "CI".
+# hand only (directly, or here via the `deep-checks` dispatch input). See docs/testing.md, "CI".
 on:
   push:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      deep-checks:
+        description: 'Also run deep checks from this ref: none, all, mutation, flaky, compat, audit'
+        type: choice
+        options: [none, all, mutation, flaky, compat, audit]
+        default: none
+      flaky-runs:
+        description: 'Repeats for the flaky report when deep checks run (1-50)'
+        type: number
+        default: 5
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A deep-checks dispatch must not cancel a plain CI run of the same ref, and vice versa.
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.deep-checks || 'none' }}
   cancel-in-progress: true
 
 env:
@@ -277,6 +288,17 @@ jobs:
             proxyma/build/installation-*.log
 
   # The one check to require on main: it fails when any job failed, was cancelled or skipped.
+
+  # GitHub dispatches only workflows that already exist on the default branch, so a branch that
+  # adds or changes deep-checks.yml runs its own copy through this job; not part of the gate.
+  deep-checks:
+    name: Deep checks
+    if: github.event_name == 'workflow_dispatch' && inputs.deep-checks != 'none'
+    uses: ./.github/workflows/deep-checks.yml
+    with:
+      check: ${{ inputs.deep-checks }}
+      flaky-runs: ${{ inputs.flaky-runs }}
+
   ci-gate:
     name: CI gate
     if: always()

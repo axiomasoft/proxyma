@@ -19,7 +19,7 @@ fixture; runner доверяет сертификату явно и провер
 
 ## CI
 
-`.github/workflows/ci.yml` — граф джоб, обязательная проверка одна: `CI gate`.
+`.github/workflows/quality.yml` — граф джоб, обязательная проверка одна: `CI gate`.
 
 1. `preflight` (быстрый вход): контракт CI (`scripts/ci-contract.py`: нет `schedule:`
    и ботов обновлений, actions закреплены SHA, checkout без credentials, есть
@@ -41,7 +41,10 @@ fixture; runner доверяет сертификату явно и провер
 build/migration-sql`, `python3 -B -m unittest tests/Architecture/test_ci_scripts.py`.
 
 `.github/workflows/deep-checks.yml` запускается только вручную (Actions → Deep checks →
-Run workflow), без cron: после перехода репозитория в private минуты платные.
+Run workflow), без cron: после перехода репозитория в private минуты платные. GitHub
+запускает вручную только workflow, уже лежащие в `main`, поэтому ветка, меняющая deep checks,
+гоняет свою копию через `quality` с входом `deep-checks`:
+`gh workflow run quality.yml --ref <ветка> -f deep-checks=all`.
 
 - `mutation` — `pest --mutate` по профилям `tests/mutation-profiles.json`
   (`scripts/mutation-run.py`). Последовательно: `--parallel` даёт ложный счёт. Скрипт
