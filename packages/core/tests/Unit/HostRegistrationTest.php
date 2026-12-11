@@ -102,6 +102,11 @@ it('keeps deferred diagnostic queries on their owning host after another host bo
             return null;
         }
 
+        public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array
+        {
+            return [];
+        }
+
         public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot
         {
             return null;

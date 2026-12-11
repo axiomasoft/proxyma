@@ -30,6 +30,7 @@ use Proxyma\Application\Routing\StrategyRegistry;
 use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Catalog\CandidateSnapshots;
 use Proxyma\Contracts\Catalog\CatalogQueries;
+use Proxyma\Contracts\Execution\AttemptProofQueries;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Execution\OutboundClient;
 use Proxyma\Contracts\Execution\PhysicalTransport;
@@ -43,6 +44,7 @@ use Proxyma\Domain\Outcomes\TechnicalOutcomeClassifier;
 use Proxyma\Domain\Panels\ExtensionKind;
 use Proxyma\Infrastructure\Database\CandidateSnapshotQuery;
 use Proxyma\Infrastructure\Database\ConnectionScope;
+use Proxyma\Infrastructure\Database\DatabaseAttemptProofQueries;
 use Proxyma\Infrastructure\Http\DnsResolver;
 use Proxyma\Infrastructure\Http\PhysicalHttpTransport;
 use Proxyma\Infrastructure\Http\TlsTrust;
@@ -146,5 +148,6 @@ final class ProxymaExecutionRegistrar implements PackageRegistrar
             observers: $app->make(AttemptObservers::class),
         ));
         $app->alias(OutboundExecutor::class, OutboundClient::class);
+        $app->bind(AttemptProofQueries::class, DatabaseAttemptProofQueries::class);
     }
 }

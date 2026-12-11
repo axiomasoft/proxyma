@@ -329,6 +329,11 @@ it('masks raw exception messages and delegates Doctor inspection through Proxyma
             return null;
         }
 
+        public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array
+        {
+            return [];
+        }
+
         public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot
         {
             return null;
@@ -368,6 +373,11 @@ it('masks raw exception messages and delegates Doctor inspection through Proxyma
         public function inspectRouteHealth(TenantKey $tenant, Uuid $routeId, ?Uuid $targetId = null): ?HealthSnapshot
         {
             return null;
+        }
+
+        public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array
+        {
+            return [];
         }
 
         public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot

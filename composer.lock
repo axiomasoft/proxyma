@@ -423,7 +423,7 @@
             "dist": {
                 "type": "path",
                 "url": "packages/core",
-                "reference": "f6bcfbaef0491f212aa7dba5500be6cbffe20641"
+                "reference": "e2c2c3e246436d8295cf1a678b8b17e46d6a34e8"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -445,9 +445,6 @@
                 "psr/log": "^3.0",
                 "symfony/http-foundation": "^7.4 || ^8.0",
                 "symfony/process": "^7.4 || ^8.0"
-            },
-            "replace": {
-                "axiomasoft/proxyma": "self.version"
             },
             "type": "library",
             "extra": {
@@ -479,10 +476,7 @@
             "autoload": {
                 "psr-4": {
                     "Proxyma\\": "src/"
-                },
-                "files": [
-                    "src/aliases.php"
-                ]
+                }
             },
             "license": [
                 "proprietary"
