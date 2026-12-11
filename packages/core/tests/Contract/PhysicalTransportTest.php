@@ -424,7 +424,7 @@ PY;
         $port = (int) trim($proc->getOutput());
 
         $transport = new PhysicalHttpTransport($this->transactions->scope, $this->sealer);
-        $pool = (new ReflectionProperty($transport, 'connections'))->getValue($transport);
+        $pool = new ReflectionProperty($transport, 'connections')->getValue($transport);
 
         $first = $transport->sendOnce($this->physicalCapability($this->physicalPrepared('/first', originPort: $port)));
         expect($first->wasDelivered())->toBeTrue()

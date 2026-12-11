@@ -38,7 +38,7 @@ final readonly class WireSealer
         $digest = $this->digest($request, $headers, $route, $destination, $tls, $credential, $proxyTls, $proxy);
         $wire = new WireRequest($request->operationId, $request->physicalAttemptId, $request->targetId, $request->policyRevision,
             $request->method, $request->url, $request->timeouts, $request->deadlineAt, $headers, $request->body,
-            $request->idempotency, $request->purpose, $digest, $request->trafficClass, $request->responseProfile);
+            $request->idempotency, $request->purpose, $digest, $request->trafficClass, $request->responseProfile, $request->draftOnly, $request->profileKey);
 
         return new SealedWire($wire, $route, $destination, $tls, $credential, $proxyTls, $proxy);
     }
@@ -146,6 +146,10 @@ final readonly class WireSealer
             $credential?->reference->reference, $credential?->reference->version,
             $credential === null ? null : hash_hmac('sha256', ($credential->username ?? '')."\0".$credential->revealSecret(), $this->digestKey),
         ];
+
+        if ($request->draftOnly || $request->profileKey !== null) {
+            $fields['draft_policy'] = [$request->draftOnly, $request->profileKey];
+        }
 
         // Existing permits and retries retain their fingerprint when the added TLS options are unused.
         foreach (['origin_tls' => $tls, 'proxy_tls' => $proxyTls] as $side => $trust) {

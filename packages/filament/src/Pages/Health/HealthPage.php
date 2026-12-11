@@ -143,7 +143,7 @@ class HealthPage extends OperationsPage
                 ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('health_epoch')
                 ->label('Эпоха / ревизия')
-                ->formatStateUsing(static fn (mixed $state, array $record): string => 'e'.$state.' · r'.($record['state_version'] ?? 0))
+                ->formatStateUsing(static fn (mixed $state, array $record): string => 'e'.FilamentValue::str($state).' · r'.FilamentValue::str($record['state_version'] ?? 0))
                 ->color('gray'),
             TextColumn::make('id')
                 ->label('ID области')
@@ -161,7 +161,7 @@ class HealthPage extends OperationsPage
                 ->label(__('proxyma-filament::proxyma.common.open'))
                 ->icon('heroicon-o-arrow-path')
                 ->color('gray')
-                ->action(fn (array $record) => $this->edit((string) $record['id'])),
+                ->action(fn (array $record) => $this->edit(FilamentValue::str($record['id'] ?? null))),
         ];
     }
 

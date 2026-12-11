@@ -25,6 +25,7 @@ final readonly class RouteProfile
         array $memberRouteIds,
         public string $strategyKey = 'uniform_random',
         public int $revision = 1,
+        public bool $draftOnly = false,
     ) {
         if (preg_match('/^[a-z0-9][a-z0-9_.:-]{0,127}$/D', $profileKey) !== 1) {
             throw new InvalidArgumentException('Profile key must be a non-empty canonical identifier.');

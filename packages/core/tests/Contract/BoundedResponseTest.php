@@ -121,7 +121,7 @@ it('пишет несжатый поток без нарезки с pre-check wi
         $oversized = new ResponseReader(new ResponseProfile('binary', 1024, 65_536, 65_536), responseScope(), '', $oversizedDir);
         expect(fn () => $oversized->write(str_repeat('Z', 2048)))->toThrow(LengthException::class, 'Wire byte limit');
         expect(is_dir($oversizedDir))->toBeFalse()
-            ->and((new ReflectionProperty($oversized, 'stream'))->getValue($oversized))->toBeNull();
+            ->and(new ReflectionProperty($oversized, 'stream')->getValue($oversized))->toBeNull();
         $oversized->close();
 
         // 3. Binary профиль лениво создаёт temp file внутри $tempDir и не оставляет файлов после accept/close.
@@ -147,7 +147,7 @@ it('пишет несжатый поток без нарезки с pre-check wi
         // 4. Ошибка сжатого binary потока освобождает fd и не оставляет мусор в $tempDir.
         $broken = new ResponseReader(new ResponseProfile('binary', 65_536, 65_536, 65_536), responseScope(), 'gzip', $binaryDir);
         $broken->write(substr(gzencode(str_repeat('b', 4096)), 0, -4));
-        $stream = (new ReflectionProperty($broken, 'stream'))->getValue($broken);
+        $stream = new ReflectionProperty($broken, 'stream')->getValue($broken);
         expect(is_resource($stream))->toBeTrue();
         expect(fn (): ResponseBody => $broken->finish())->toThrow(LogicException::class, 'Truncated compressed response');
         $broken->close();

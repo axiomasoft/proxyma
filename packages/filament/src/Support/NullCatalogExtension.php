@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Proxyma\Filament\Support;
 
 use Override;
+use Packman\Attributes\Internal;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Filament\Contracts\CatalogExtension;
 
+#[Internal]
 final class NullCatalogExtension implements CatalogExtension
 {
     #[Override]

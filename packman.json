@@ -20,11 +20,14 @@
                 "Database",
                 "Diagnostics",
                 "Domain",
+                "Egress",
                 "Errors",
                 "Infrastructure",
                 "Laravel",
                 "Panels",
-                "Plugins"
+                "Plugins",
+                "Tls",
+                "Webhooks"
             ]
         },
         {

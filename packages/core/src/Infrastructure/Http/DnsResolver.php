@@ -108,9 +108,10 @@ PHP;
 
     private static function runLookup(string $script, string $host, int $timeoutMs): string
     {
+        // `env -i` starts the lookup child with an empty environment, so inherited host variables
+        // (resolver overrides, secrets) never reach it and no superglobal has to be enumerated.
         $process = new Process(
-            [PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host, (string) self::MAX_ADDRESSES],
-            env: array_fill_keys(array_keys(array_merge(getenv(), $_ENV, $_SERVER)), false),
+            ['/usr/bin/env', '-i', PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host, (string) self::MAX_ADDRESSES],
         );
         $process->setTimeout($timeoutMs / 1000);
         try {

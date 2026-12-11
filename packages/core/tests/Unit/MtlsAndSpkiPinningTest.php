@@ -155,7 +155,7 @@ function mtlsSealingFixture(ConnectionScope $scope, string $scheme = 'https', Pr
         egress: new EgressIdentity('egress:gost'),
         endpointRevision: 1,
     );
-    $proxyDest = (new ProxyResolver(new DnsResolver($scope, static fn (): array => ['127.0.0.1']), [$proxyHost => ['127.0.0.1']]))->resolve(
+    $proxyDest = new ProxyResolver(new DnsResolver($scope, static fn (): array => ['127.0.0.1']), [$proxyHost => ['127.0.0.1']])->resolve(
         new Endpoint($endpointId, $tenant, $proxyProtocol, $proxyHost, $proxyPort, revision: 1),
         1000,
     );
@@ -169,7 +169,6 @@ function mtlsSealingFixture(ConnectionScope $scope, string $scheme = 'https', Pr
         timeouts: new RequestTimeoutPolicy(1000, 2000, 5000, 500),
         deadlineAt: new DateTimeImmutable('2099-01-01T00:00:00Z'),
         headers: new PreparedHeaders(['x-test' => '1']),
-        body: null,
         idempotency: IdempotencyClass::IdempotentWrite,
         purpose: DemandPurpose::Ordinary,
     );
@@ -199,7 +198,7 @@ function mtlsCapability(ConnectionScope $scope, SealedWire $sealed): AuthorizedW
 
         public function lateRefusal(ClaimCandidate $candidate): void {}
 
-        public function preparedWire(ClaimCandidate $candidate): ?SealedWire
+        public function preparedWire(ClaimCandidate $candidate): SealedWire
         {
             return $this->sealed;
         }
@@ -307,7 +306,7 @@ it('validates ProxymaOptions schema parameterization and rejects invalid schema 
     expect($defaultSchema->schema)->toBeNull();
 
     foreach (['', 'bad-schema', "tenant_egress\n", '1leading_digit', 'TenantEgress'] as $invalid) {
-        expect(static fn () => ProxymaOptions::fromArray([...$base, 'schema' => $invalid]))
+        expect(static fn (): ProxymaOptions => ProxymaOptions::fromArray([...$base, 'schema' => $invalid]))
             ->toThrow(InvalidConfiguration::class);
     }
 });
@@ -330,9 +329,9 @@ it('validates TlsOptions origin_client_certs and proxy_client_certs and rejects 
         'proxy.internal' => ['cert_path' => '/run/secrets/proxy/client.crt', 'key_path' => '/run/secrets/proxy/client.key'],
     ]);
 
-    expect(static fn () => TlsOptions::fromArray(['proxy_client_certs' => ['proxy.test' => ['cert_path' => '/a.crt']]]))
+    expect(static fn (): TlsOptions => TlsOptions::fromArray(['proxy_client_certs' => ['proxy.test' => ['cert_path' => '/a.crt']]]))
         ->toThrow(InvalidConfiguration::class);
-    expect(static fn () => TlsOptions::fromArray(['unknown_key' => []]))
+    expect(static fn (): TlsOptions => TlsOptions::fromArray(['unknown_key' => []]))
         ->toThrow(InvalidConfiguration::class);
 });
 
@@ -353,7 +352,7 @@ it('rejects full-certificate pins before sending', function (): void {
     $wire = $sealer->seal($request, $route, $destination, $trust, proxy: $proxy);
     $transport = new PhysicalHttpTransport($scope, $sealer, cancelled: static fn (): bool => true);
 
-    expect(fn () => $transport->sendOnce(mtlsCapability($scope, $wire)))
+    expect(fn (): AttemptResult => $transport->sendOnce(mtlsCapability($scope, $wire)))
         ->toThrow(LogicException::class, 'Certificate pins require a handshake verifier');
 });
 
@@ -366,7 +365,7 @@ it('refuses TLS credentials and SPKI pins on a cleartext hop', function (string 
     $wire = $sealer->seal($request, $route, $destination, $onProxy ? new TlsTrustConfiguration : $trust, proxyTls: $onProxy ? $trust : null, proxy: $proxy);
     $transport = new PhysicalHttpTransport($scope, $sealer, cancelled: static fn (): bool => true);
 
-    expect(fn () => $transport->sendOnce(mtlsCapability($scope, $wire)))
+    expect(fn (): AttemptResult => $transport->sendOnce(mtlsCapability($scope, $wire)))
         ->toThrow(LogicException::class, 'require a TLS connection');
 })->with([
     'HTTP origin with a pin' => ['http', ProxyProtocol::Https, false, false],
@@ -383,7 +382,7 @@ it('rejects a client private key belonging to another certificate', function ():
         $trust = new TlsTrust(sqliteScope(), proxyClientCerts: [
             'proxy.test' => ['cert_path' => $certificate['cert'], 'key_path' => $other['key']],
         ]);
-        expect(fn () => $trust->proxyConfigurationFor('proxy.test'))
+        expect(fn (): TlsTrustConfiguration => $trust->proxyConfigurationFor('proxy.test'))
             ->toThrow(InvalidArgumentException::class, 'certificate and private key do not match');
     } finally {
         cleanupTempTlsDir($certificate['dir']);
@@ -418,22 +417,22 @@ it('resolves mTLS certificates outside transactions and binds origin and proxy T
 
         $pinnedOriginCfg = new TlsTrustConfiguration(
             caBundlePath: $originCfg->caBundlePath,
-            pinnedPublicKeySha256: new ContentHash($materials['spki_sha256']),
             caBundleSha256: $originCfg->caBundleSha256,
             clientCertPath: $originCfg->clientCertPath,
             clientKeyPath: $originCfg->clientKeyPath,
             clientCertSha256: $originCfg->clientCertSha256,
             clientKeySha256: $originCfg->clientKeySha256,
+            pinnedPublicKeySha256: new ContentHash($materials['spki_sha256']),
         );
 
         [$sealer, $request, $route, $destination, $proxyDest] = mtlsSealingFixture($scope);
 
         $pinnedProxyCfg = new TlsTrustConfiguration(
-            pinnedPublicKeySha256: ContentHash::of('proxy public key'),
             clientCertPath: $proxyCfg->clientCertPath,
             clientKeyPath: $proxyCfg->clientKeyPath,
             clientCertSha256: $proxyCfg->clientCertSha256,
             clientKeySha256: $proxyCfg->clientKeySha256,
+            pinnedPublicKeySha256: ContentHash::of('proxy public key'),
         );
         $sealed = $sealer->seal($request, $route, $destination, $pinnedOriginCfg, proxyTls: $pinnedProxyCfg, proxy: $proxyDest);
         $transport = new PhysicalHttpTransport($scope, $sealer, cancelled: static fn (): bool => true);
@@ -447,7 +446,7 @@ it('resolves mTLS certificates outside transactions and binds origin and proxy T
         expect(array_intersect([CURLOPT_SSLCERT, CURLOPT_SSLKEY, CURLOPT_PROXY_SSLCERT, CURLOPT_PROXY_SSLKEY], array_keys($curlOptions)))->toBe([]);
 
         $bindFile = new ReflectionMethod($transport, 'bindClientFile');
-        expect(fn () => $bindFile->invoke($transport, curl_init(), 'PROXYMA_UNAVAILABLE_CURL_OPTION', $materials['key'],
+        expect(fn (): mixed => $bindFile->invoke($transport, curl_init(), 'PROXYMA_UNAVAILABLE_CURL_OPTION', $materials['key'],
             $proxyCfg->clientKeySha256, 'private key'))->toThrow(LogicException::class, 'cannot bind in-memory');
 
         $changed = new SealedWire($sealed->request, $route, $destination, $originCfg, proxyTls: $pinnedProxyCfg, proxy: $proxyDest);
@@ -461,23 +460,23 @@ it('resolves mTLS certificates outside transactions and binds origin and proxy T
         ftruncate($oversizedFile, 4 * 1024 * 1024 + 1);
         fclose($oversizedFile);
         $oversized = new TlsTrustConfiguration(
-            clientCertPath: $proxyCfg->clientCertPath, clientCertSha256: $proxyCfg->clientCertSha256,
-            clientKeyPath: $oversizedPath, clientKeySha256: new ContentHash(hash_file('sha256', $oversizedPath)),
+            clientCertPath: $proxyCfg->clientCertPath,
+            clientKeyPath: $oversizedPath, clientCertSha256: $proxyCfg->clientCertSha256, clientKeySha256: new ContentHash(hash_file('sha256', $oversizedPath)),
         );
         $oversizedWire = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration, proxyTls: $oversized, proxy: $proxyDest);
-        expect(fn () => $transport->sendOnce(mtlsCapability($scope, $oversizedWire)))
+        expect(fn (): AttemptResult => $transport->sendOnce(mtlsCapability($scope, $oversizedWire)))
             ->toThrow(LogicException::class, 'Sealed client mTLS private key changed or is unavailable');
 
         file_put_contents($materials['key'], "\n", FILE_APPEND);
-        expect(fn () => $transport->sendOnce(mtlsCapability($scope, $proxyOnly)))
+        expect(fn (): AttemptResult => $transport->sendOnce(mtlsCapability($scope, $proxyOnly)))
             ->toThrow(LogicException::class, 'Sealed client mTLS private key changed');
         file_put_contents($materials['cert'], "\n", FILE_APPEND);
-        expect(fn () => $transport->sendOnce(mtlsCapability($scope, $proxyOnly)))
+        expect(fn (): AttemptResult => $transport->sendOnce(mtlsCapability($scope, $proxyOnly)))
             ->toThrow(LogicException::class, 'Sealed client mTLS certificate changed');
 
         $scope->connection->beginTransaction();
         try {
-            expect(static fn () => $trust->proxyConfigurationFor('proxy.test'))
+            expect(static fn (): TlsTrustConfiguration => $trust->proxyConfigurationFor('proxy.test'))
                 ->toThrow(LogicException::class, 'transactionLevel zero');
         } finally {
             $scope->connection->rollBack();
@@ -516,12 +515,12 @@ it('authenticates the origin with SPKI and presents the sealed client identity',
             );
             $tls = new TlsTrustConfiguration(
                 caBundlePath: $materials['cert'],
-                pinnedPublicKeySha256: new ContentHash($pinHex),
                 caBundleSha256: ContentHash::of((string) file_get_contents($materials['cert'])),
                 clientCertPath: $client['cert'],
                 clientKeyPath: $client['key'],
                 clientCertSha256: new ContentHash(hash_file('sha256', $client['cert'])),
                 clientKeySha256: new ContentHash(hash_file('sha256', $client['key'])),
+                pinnedPublicKeySha256: new ContentHash($pinHex),
             );
             $request = new WireRequest(
                 operationId: $opId,
@@ -533,7 +532,6 @@ it('authenticates the origin with SPKI and presents the sealed client identity',
                 timeouts: new RequestTimeoutPolicy(1000, 2000, 3000, 200),
                 deadlineAt: new DateTimeImmutable('+1 minute'),
                 headers: new PreparedHeaders([]),
-                body: null,
                 idempotency: IdempotencyClass::ReadOnly,
                 purpose: DemandPurpose::Ordinary,
             );

@@ -123,7 +123,7 @@ final readonly class CompletionCoordinator implements Completion
                     foreach (['route_id', 'target_id', 'credential_version', 'policy_revision', 'endpoint_id', 'egress_key', 'profile_id', 'independence_group', 'probe_token', 'probe_epochs', 'purpose', 'cooldown_budget_ids', 'health_interpretation', 'profile_route_set'] as $key) {
                         $summary[$key] = $snapshot[$key] ?? null;
                     }
-                    if (array_filter(array_keys($snapshot['probe_epochs'] ?? []), static fn (string $key): bool => str_starts_with($key, 'profile_health:')) !== []) {
+                    if (array_filter(array_keys(RowValues::assoc($snapshot['probe_epochs'] ?? [])), static fn (string $key): bool => str_starts_with($key, 'profile_health:')) !== []) {
                         $summary['catalog_versions'] = $snapshot['versions'];
                     }
                     $summary['route_owner_tenant_key'] = $snapshot['route_owner_tenant_key'] ?? $tenant->value;

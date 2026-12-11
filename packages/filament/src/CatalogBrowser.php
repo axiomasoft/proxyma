@@ -129,15 +129,14 @@ class CatalogBrowser
         }
 
         if ($records !== [] && app()->bound(CatalogExtension::class)) {
-            $ids = array_values(array_map(static fn (array $r): string => (string) $r['id'], $records));
+            $ids = array_map(static fn (array $record): string => FilamentValue::str($record['id']), $records);
             $extras = app(CatalogExtension::class)->extraRowData($kind, $ids);
-            foreach ($records as &$item) {
-                $extra = $extras[(string) $item['id']] ?? null;
+            foreach ($records as $index => $record) {
+                $extra = $extras[FilamentValue::str($record['id'])] ?? null;
                 if (is_array($extra)) {
-                    $item = array_merge($item, $extra);
+                    $records[$index] = array_merge($record, $extra);
                 }
             }
-            unset($item);
         }
 
         /** @var Paginator<int, array<string, mixed>> $typedPaginator */
@@ -151,7 +150,7 @@ class CatalogBrowser
     {
         $options = [];
         foreach ($this->page($kind, search: $search, selectable: $kind === 'route')->items() as $item) {
-            $options[$item['id']] = $item['label'];
+            $options[FilamentValue::str($item['id'])] = FilamentValue::str($item['label']);
         }
 
         return $options;

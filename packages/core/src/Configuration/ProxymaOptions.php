@@ -38,6 +38,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         'maintenance',
         'private_proxies',
         'tls',
+        'egress',
         'extensions',
         'policy',
     ];
@@ -66,6 +67,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         public PolicyOptions $policy = new PolicyOptions,
         public ?string $schema = null,
         public array $privateProxies = [],
+        public EgressOptions $egress = new EgressOptions,
     ) {}
 
     /** @param array<array-key, mixed> $config */
@@ -118,6 +120,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         $rawHealth = self::requireSectionArray($validator, $path.'.health', $config['health'] ?? []);
         $rawMaintenance = self::requireSectionArray($validator, $path.'.maintenance', $config['maintenance'] ?? []);
         $rawTls = self::requireSectionArray($validator, $path.'.tls', $config['tls'] ?? []);
+        $rawEgress = self::requireSectionArray($validator, $path.'.egress', $config['egress'] ?? []);
         $rawExtensions = self::requireSectionArray($validator, $path.'.extensions', $config['extensions'] ?? []);
         $rawPolicy = self::requireSectionArray($validator, $path.'.policy', $config['policy'] ?? []);
 
@@ -142,6 +145,7 @@ final readonly class ProxymaOptions implements OptionsFactory
             policy: PolicyOptions::fromArray($rawPolicy, $path.'.policy'),
             schema: $schema,
             privateProxies: $privateProxies,
+            egress: EgressOptions::fromArray($rawEgress, $path.'.egress'),
         );
     }
 

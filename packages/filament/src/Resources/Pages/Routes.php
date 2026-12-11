@@ -17,11 +17,15 @@ use Override;
 use Packman\Attributes\Api;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Internal\FilamentValue;
 
 #[Api(since: '1.0')]
 class Routes extends CatalogPage
 {
     protected static string $kind = 'route';
+
+    /** Stable host-facing gate key (`pages.proxyma-routes`); the URL slug is built separately by getSlug(). */
+    protected static ?string $packmanKey = 'proxyma-routes';
 
     #[Override]
     public function getTitle(): string
@@ -74,7 +78,7 @@ class Routes extends CatalogPage
                 ->color('gray'),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.$state)
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];
@@ -106,8 +110,7 @@ class Routes extends CatalogPage
                     ->getOptionLabelUsing(fn (mixed $value): ?string => is_string($value) ? app(CatalogBrowser::class)->optionLabel('endpoint', $value) : null)
                     ->required(fn (Get $get): bool => $get('kind') === 'proxy')
                     ->prohibited(fn (Get $get): bool => $get('kind') === 'direct')
-                    ->visible(fn (Get $get): bool => $get('kind') !== 'direct')
-                    ->helperText('Физический прокси-сервер, через который пойдёт трафик.'),
+                    ->helperText('Физический прокси-сервер, через который пойдёт трафик. Для прямого выхода поле должно быть пустым.'),
                 TextInput::make('egress_key')
                     ->label('Выходной пул (egress / NAT)')
                     ->placeholder('например: pool:provider-a')
