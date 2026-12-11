@@ -108,9 +108,14 @@ PHP;
 
     private static function runLookup(string $script, string $host, int $timeoutMs): string
     {
+        // `false` unsets an inherited variable, so the lookup child starts with an empty environment.
+        $env = [];
+        foreach (array_keys(array_merge(getenv(), $_ENV, $_SERVER)) as $name) {
+            $env[(string) $name] = false;
+        }
         $process = new Process(
             [PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host, (string) self::MAX_ADDRESSES],
-            env: array_fill_keys(array_keys(array_merge(getenv(), $_ENV, $_SERVER)), false),
+            env: $env,
         );
         $process->setTimeout($timeoutMs / 1000);
         try {
