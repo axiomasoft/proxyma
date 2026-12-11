@@ -172,7 +172,7 @@ abstract class OperationsPage extends Page implements HasTable
                 page: $page,
                 healthScope: $this->selectedHealthScope(),
                 perPage: $recordsPerPage,
-                scopeFilter: is_string($filters['scope']['value'] ?? null) ? $filters['scope']['value'] : null,
+                scopeFilter: self::scopeFilterValue($filters),
             ))
             ->columns($this->tableColumns())
             ->filters($this->tableFilters())
@@ -181,6 +181,15 @@ abstract class OperationsPage extends Page implements HasTable
             ->defaultPaginationPageOption(25)
             ->emptyStateHeading($this->emptyStateHeading())
             ->striped();
+    }
+
+    /** @param array<mixed> $filters */
+    private static function scopeFilterValue(array $filters): ?string
+    {
+        $scope = $filters['scope'] ?? null;
+        $value = is_array($scope) ? ($scope['value'] ?? null) : null;
+
+        return is_string($value) ? $value : null;
     }
 
     #[Unexposed]

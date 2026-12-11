@@ -80,13 +80,13 @@ class Endpoints extends CatalogPage
             TextColumn::make('has_credentials')
                 ->label('Авторизация')
                 ->badge()
-                ->formatStateUsing(static fn (mixed $state, array $record): string => $state
-                    ? 'Задана · v'.($record['credential_version'] ?? 1)
+                ->formatStateUsing(static fn (mixed $state, array $record): string => FilamentValue::bool($state)
+                    ? 'Задана · v'.FilamentValue::str($record['credential_version'] ?? 1)
                     : 'Без пароля')
-                ->color(static fn (mixed $state): string => $state ? 'success' : 'gray'),
+                ->color(static fn (mixed $state): string => FilamentValue::bool($state) ? 'success' : 'gray'),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.$state)
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];
@@ -111,7 +111,7 @@ class Endpoints extends CatalogPage
                 ])
                 ->visible(function (array $record): bool {
                     try {
-                        app(SaveCatalog::class)->authorize('endpoint', (string) $record['id'], 'retire');
+                        app(SaveCatalog::class)->authorize('endpoint', FilamentValue::str($record['id'] ?? null), 'retire');
 
                         return true;
                     } catch (AuthorizationDenied) {
@@ -121,12 +121,12 @@ class Endpoints extends CatalogPage
                 ->action(function (array $record, array $data): void {
                     try {
                         $retired = app(SaveCatalog::class)->retireEndpoint(
-                            (string) $record['id'],
-                            (int) $record['revision'],
+                            FilamentValue::str($record['id'] ?? null),
+                            FilamentValue::int($record['revision'] ?? null),
                             FilamentValue::str($data['reason'] ?? null),
                         );
                         $this->catalogExtension()->afterRetire('endpoint', $retired);
-                        if ($this->recordId === (string) $record['id']) {
+                        if ($this->recordId === FilamentValue::str($record['id'] ?? null)) {
                             $this->newRecord();
                         }
                         $this->resetTable();

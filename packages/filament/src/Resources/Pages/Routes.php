@@ -17,6 +17,7 @@ use Override;
 use Packman\Attributes\Api;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Internal\FilamentValue;
 
 #[Api(since: '1.0')]
 class Routes extends CatalogPage
@@ -74,7 +75,7 @@ class Routes extends CatalogPage
                 ->color('gray'),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.$state)
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];

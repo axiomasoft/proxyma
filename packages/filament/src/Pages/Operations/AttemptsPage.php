@@ -8,6 +8,7 @@ use Filament\Actions\Action;
 use Filament\Tables\Columns\TextColumn;
 use Override;
 use Packman\Attributes\Api;
+use Proxyma\Filament\Internal\FilamentValue;
 
 #[Api(since: '1.0')]
 class AttemptsPage extends OperationsPage
@@ -80,7 +81,7 @@ class AttemptsPage extends OperationsPage
                 ->label('Диагностика')
                 ->icon('heroicon-o-magnifying-glass')
                 ->color('gray')
-                ->action(fn (array $record) => $this->edit((string) $record['id'])),
+                ->action(fn (array $record) => $this->edit(FilamentValue::str($record['id'] ?? null))),
         ];
     }
 
