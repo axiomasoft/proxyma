@@ -1,0 +1,201 @@
+name: Deep checks
+
+# Slow or noisy checks that no change has to wait for. They run only when the owner starts
+# them (Actions -> Deep checks -> Run workflow): no cron, because minutes are paid once the
+# repository is private, and no update bots. See docs/testing.md, "CI".
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: 'all, or one check: mutation, flaky, compat, audit'
+        type: choice
+        options: [all, mutation, flaky, compat, audit]
+        default: all
+      flaky-runs:
+        description: 'How many times the flaky report repeats the PostgreSQL suites (1-50)'
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deep-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PACKMAN_REF: a5a5442898cabb2d22e9f6a47a83caa798e3e5a3
+  COMPOSER_CACHE_DIR: /tmp/composer-cache
+
+jobs:
+  # Targeted mutation testing of the classes listed in tests/mutation-profiles.json. Serial on
+  # purpose: pest --mutate --parallel reports false scores (pestphp/pest#1937); the runner
+  # also refuses a green-looking run whose mutants never executed.
+  mutation:
+    name: Mutation (${{ matrix.profile }})
+    if: inputs.check == 'all' || inputs.check == 'mutation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [finite-executor, egress-guard, webhook-verifier]
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+        with:
+          coverage: pcov
+
+      - name: pest --mutate on the profile's classes
+        working-directory: proxyma
+        env:
+          PROFILE: ${{ matrix.profile }}
+        run: python3 -B scripts/mutation-run.py "$PROFILE" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload mutation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.profile }}-${{ github.sha }}
+          path: proxyma/build/mutation/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Repeats every `pg` test (admission, leases, quotas, concurrency workers) N times on one
+  # commit and fails on any test whose outcome changes between runs. Nothing retries.
+  flaky:
+    name: Flaky-test report (PostgreSQL suites x${{ inputs.flaky-runs }})
+    if: inputs.check == 'all' || inputs.check == 'flaky'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      postgres:
+        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: proxyma_test
+          POSTGRES_PASSWORD: proxyma-test-only
+          POSTGRES_DB: proxyma_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U proxyma_test -d proxyma_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGSQL_HOST: 127.0.0.1
+      PGSQL_PORT: "5432"
+      PGSQL_DATABASE: proxyma_test
+      PGSQL_USERNAME: proxyma_test
+      PGSQL_PASSWORD: proxyma-test-only
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+
+      - name: Repeat the PostgreSQL suites
+        working-directory: proxyma
+        env:
+          RUNS: ${{ inputs.flaky-runs }}
+        run: |
+          mkdir -p build
+          python3 -B scripts/flaky-repeat.py --runs "$RUNS" --out build/flaky --summary "$GITHUB_STEP_SUMMARY" -- --group=pg
+
+      - name: Upload the flaky report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flaky-report-${{ github.sha }}
+          path: proxyma/build/flaky/
+          if-no-files-found: warn
+          retention-days: 30
+
+  # composer.json allows PHP up to 8.6, CI qualifies on 8.4. This runs the whole non-docker
+  # suite on 8.5 with every notice displayed and fails on deprecations, so forward breakage
+  # (for example a deprecation notice inside a JSON-speaking worker) shows up before a host does.
+  compat:
+    name: Forward compatibility (PHP ${{ matrix.php }})
+    if: inputs.check == 'all' || inputs.check == 'compat'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.5']
+    services:
+      postgres:
+        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: proxyma_test
+          POSTGRES_PASSWORD: proxyma-test-only
+          POSTGRES_DB: proxyma_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U proxyma_test -d proxyma_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGSQL_HOST: 127.0.0.1
+      PGSQL_PORT: "5432"
+      PGSQL_DATABASE: proxyma_test
+      PGSQL_USERNAME: proxyma_test
+      PGSQL_PASSWORD: proxyma-test-only
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+        with:
+          php-version: ${{ matrix.php }}
+          # Notices go to stdout like a default CLI, so the worker processes the suites spawn
+          # break their JSON protocol on any notice instead of hiding it.
+          ini-values: display_errors=On, error_reporting=-1
+
+      - name: Unit and PostgreSQL suites, failing on deprecations
+        working-directory: proxyma
+        run: |
+          mkdir -p build
+          vendor/bin/pest --exclude-group=docker-rig --fail-on-deprecation --display-deprecations
+
+  # Advisories, abandoned packages and outdated direct dependencies of composer.lock in one
+  # report. Advisories fail; the rest is an inventory for a deliberate update commit.
+  audit:
+    name: Dependency audit
+    if: inputs.check == 'all' || inputs.check == 'audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+
+      - name: Advisories and abandoned packages
+        working-directory: proxyma
+        run: |
+          composer audit --locked --abandoned=report --format=plain | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Outdated direct dependencies (report)
+        working-directory: proxyma
+        run: |
+          {
+            echo '### Outdated direct dependencies'
+            echo '```'
+            composer outdated --direct --locked --no-interaction || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
