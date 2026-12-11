@@ -16,3 +16,41 @@ PostgreSQL и явную очистку только после preflight. Об�
 
 Сертификат и ключ в `scripts/test-fixture-*.pem` предназначены только для локального
 fixture; runner доверяет сертификату явно и проверяет имя `fixture`.
+
+## CI
+
+`.github/workflows/ci.yml` — граф джоб, обязательная проверка одна: `CI gate`.
+
+1. `preflight` (быстрый вход): контракт CI (`scripts/ci-contract.py`: нет `schedule:`
+   и ботов обновлений, actions закреплены SHA, checkout без credentials, есть
+   `permissions:` и `concurrency`), `zizmor` по `.github/`, `composer validate`,
+   `composer audit --locked`, Pint и unit-тесты Python-скриптов.
+2. Параллельно после него:
+   - `static` — PHPStan, Rector, `packman gate`, `php-api`, `error-codes`, `config-schema`;
+   - `tests` — весь не-docker набор (unit + группа `pg`) против сервиса PostgreSQL 17
+     с покрытием pcov и порогами по путям из `tests/coverage-floors.json`
+     (`scripts/coverage-floors.py`); порог ниже измерения больше чем на 2 пункта тоже
+     падает — рост покрытия закрепляется тем же коммитом;
+   - `migrations` — `scripts/migration-sql.php` выполняет миграции во временной схеме,
+     Squawk проверяет реальный SQL, `tests/squawk-baseline.json` только уменьшается;
+   - `rig` — изолированный стенд (квалификационный прогон, как раньше).
+3. `ci-gate` падает, если любая джоба упала, отменена или пропущена.
+
+Локально те же шаги: `composer test:coverage` (нужен pcov и PostgreSQL из `phpunit.xml`),
+`php scripts/migration-sql.php build/migration-sql && python3 scripts/squawk-migrations.py
+build/migration-sql`, `python3 -B -m unittest tests/Architecture/test_ci_scripts.py`.
+
+`.github/workflows/deep-checks.yml` запускается только вручную (Actions → Deep checks →
+Run workflow), без cron: после перехода репозитория в private минуты платные.
+
+- `mutation` — `pest --mutate` по профилям `tests/mutation-profiles.json`
+  (`scripts/mutation-run.py`). Последовательно: `--parallel` даёт ложный счёт. Скрипт
+  отклоняет прогон, где тесты красные без мутаций, класс не мутировался, мутантов меньше
+  `min_mutants` или дочерний процесс упал, — иначе плагин показывает ложные 100%.
+- `flaky` — группа `pg` N раз подряд на одном коммите (`scripts/flaky-repeat.py`, JUnit
+  каждого прогона в артефакте); тест с разным исходом между прогонами валит отчёт.
+- `compat` — весь не-docker набор на PHP 8.5 с выводом notice и `--fail-on-deprecation`:
+  `composer.json` обещает PHP < 8.7.
+- `audit` — адвайзори, abandoned и устаревшие прямые зависимости `composer.lock`.
+
+Dependabot и Renovate не используются: обновление зависимостей — отдельный осознанный коммит.

@@ -24,7 +24,9 @@ PostgreSQL на хосте и без живого crawl или платных AP
 make test-up && make test-all
 ```
 
-Устройство стенда — [docs/testing.md](docs/testing.md). Квалификация пакета —
+Покрытие с порогами по путям — `./bin/php84 composer test:coverage` (pcov и та же база).
+
+Устройство стенда, CI и ручные deep checks — [docs/testing.md](docs/testing.md). Квалификация пакета —
 [docs/verification.md](docs/verification.md).
 
 Dependabot нет. Обновления зависимостей смотрит человек: lock, нижние границы
