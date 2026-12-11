@@ -3577,6 +3577,16 @@
                     "default": "'endpoint'",
                     "doc": [],
                     "hooks": []
+                },
+                "packmanKey": {
+                    "flags": 10,
+                    "type": "?string",
+                    "readonly": false,
+                    "visibility": "protected",
+                    "static": true,
+                    "default": "'proxyma-endpoints'",
+                    "doc": [],
+                    "hooks": []
                 }
             },
             "constants": [],
@@ -3698,6 +3708,16 @@
                     "default": "'profile'",
                     "doc": [],
                     "hooks": []
+                },
+                "packmanKey": {
+                    "flags": 10,
+                    "type": "?string",
+                    "readonly": false,
+                    "visibility": "protected",
+                    "static": true,
+                    "default": "'proxyma-profiles'",
+                    "doc": [],
+                    "hooks": []
                 }
             },
             "constants": [],
@@ -3817,6 +3837,16 @@
                     "visibility": "protected",
                     "static": true,
                     "default": "'route'",
+                    "doc": [],
+                    "hooks": []
+                },
+                "packmanKey": {
+                    "flags": 10,
+                    "type": "?string",
+                    "readonly": false,
+                    "visibility": "protected",
+                    "static": true,
+                    "default": "'proxyma-routes'",
                     "doc": [],
                     "hooks": []
                 }
