@@ -172,7 +172,7 @@ abstract class OperationsPage extends Page implements HasTable
                 page: $page,
                 healthScope: $this->selectedHealthScope(),
                 perPage: $recordsPerPage,
-                scopeFilter: is_string($filters['scope']['value'] ?? null) ? $filters['scope']['value'] : null,
+                scopeFilter: is_array($filters['scope'] ?? null) && is_string($filters['scope']['value'] ?? null) ? $filters['scope']['value'] : null,
             ))
             ->columns($this->tableColumns())
             ->filters($this->tableFilters())

@@ -10,8 +10,6 @@ use JsonException;
 use Packman\Attributes\Api;
 use Proxyma\Infrastructure\Database\ConnectionScope;
 use RuntimeException;
-use Symfony\Component\Process\Exception\ProcessTimedOutException;
-use Symfony\Component\Process\Process;
 
 #[Api(since: '1.0')]
 final readonly class DnsResolver
@@ -108,22 +106,79 @@ PHP;
 
     private static function runLookup(string $script, string $host, int $timeoutMs): string
     {
-        $process = new Process(
+        $descriptors = [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ];
+        $process = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-r', $script, '--', $host, (string) self::MAX_ADDRESSES],
-            env: array_fill_keys(array_keys(array_merge(getenv(), $_ENV, $_SERVER)), false),
+            $descriptors,
+            $pipes,
+            null,
+            [],
         );
-        $process->setTimeout($timeoutMs / 1000);
-        try {
-            $process->run();
-        } catch (ProcessTimedOutException) {
-            throw new RuntimeException('DNS resolution timed out.');
-        }
-        if (! $process->isSuccessful()) {
+        if (! is_resource($process)) {
             throw new RuntimeException('DNS resolution failed.');
         }
-        $output = $process->getOutput();
-        if (strlen($output) > self::MAX_OUTPUT_BYTES) {
-            throw new RuntimeException('Invalid DNS response.');
+
+        if (isset($pipes[0]) && is_resource($pipes[0])) {
+            fclose($pipes[0]);
+        }
+        $stdout = $pipes[1] ?? null;
+        $stderr = $pipes[2] ?? null;
+        if (! is_resource($stdout) || ! is_resource($stderr)) {
+            proc_terminate($process, 9);
+            proc_close($process);
+            throw new RuntimeException('DNS resolution failed.');
+        }
+
+        stream_set_blocking($stdout, false);
+        stream_set_blocking($stderr, false);
+
+        $deadlineNs = hrtime(true) + ($timeoutMs * 1_000_000);
+        $output = '';
+        $open = ['stdout' => $stdout, 'stderr' => $stderr];
+
+        try {
+            while ($open !== []) {
+                $remainingNs = $deadlineNs - hrtime(true);
+                if ($remainingNs <= 0) {
+                    proc_terminate($process, 9);
+                    throw new RuntimeException('DNS resolution timed out.');
+                }
+
+                $read = array_values($open);
+                $write = null;
+                $except = null;
+                $remainingUs = (int) ceil($remainingNs / 1000);
+                $selected = @stream_select($read, $write, $except, intdiv($remainingUs, 1_000_000), $remainingUs % 1_000_000);
+                if ($selected === false) {
+                    continue;
+                }
+
+                foreach ($open as $key => $stream) {
+                    $chunk = fread($stream, 8192);
+                    if ($chunk !== false && $chunk !== '' && $key === 'stdout') {
+                        $output .= $chunk;
+                        if (strlen($output) > self::MAX_OUTPUT_BYTES) {
+                            proc_terminate($process, 9);
+                            throw new RuntimeException('Invalid DNS response.');
+                        }
+                    }
+                    if ($chunk === false || feof($stream)) {
+                        unset($open[$key]);
+                    }
+                }
+            }
+        } finally {
+            fclose($stdout);
+            fclose($stderr);
+            $exitCode = proc_close($process);
+        }
+
+        if ($exitCode !== 0) {
+            throw new RuntimeException('DNS resolution failed.');
         }
 
         return $output;

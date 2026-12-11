@@ -26,14 +26,13 @@ final readonly class ProxyResolver
     public function validatedAddress(Endpoint $endpoint, int $timeoutMs): string
     {
         TransportDoctor::assertProtocol($endpoint->protocol);
-        /** @var list<mixed> $addresses */
         $addresses = $this->dns->resolve(host: $endpoint->host, timeoutMs: $timeoutMs);
         if ($addresses === []) {
             throw new RuntimeException('Proxy DNS returned no addresses.');
         }
 
         foreach ($addresses as $address) {
-            if (! is_string($address) || filter_var($address, FILTER_VALIDATE_IP) === false) {
+            if (filter_var($address, FILTER_VALIDATE_IP) === false) {
                 throw new RuntimeException('Proxy DNS returned an invalid address.');
             }
             $canonical = (string) inet_ntop((string) inet_pton($address));

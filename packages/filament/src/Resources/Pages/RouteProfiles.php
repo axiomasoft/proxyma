@@ -16,6 +16,7 @@ use Proxyma\Application\Routing\StrategyRegistry;
 use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Filament\CatalogBrowser;
+use Proxyma\Filament\Internal\FilamentValue;
 
 #[Api(since: '1.0')]
 class RouteProfiles extends CatalogPage
@@ -57,10 +58,10 @@ class RouteProfiles extends CatalogPage
             TextColumn::make('member_count')
                 ->label('Маршрутов в профиле')
                 ->badge()
-                ->formatStateUsing(static fn (mixed $state): string => (int) $state === 0
+                ->formatStateUsing(static fn (mixed $state): string => FilamentValue::int($state ?? 0) === 0
                     ? '0 · отправка запрещена'
-                    : (string) $state)
-                ->color(static fn (mixed $state): string => (int) $state === 0 ? 'danger' : 'success'),
+                    : FilamentValue::str($state ?? 0))
+                ->color(static fn (mixed $state): string => FilamentValue::int($state ?? 0) === 0 ? 'danger' : 'success'),
             TextColumn::make('strategy_key')
                 ->label('Стратегия выбора')
                 ->badge()
@@ -68,7 +69,7 @@ class RouteProfiles extends CatalogPage
                 ->formatStateUsing(static fn (?string $state): string => self::strategyLabel((string) $state)),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.$state)
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state ?? 0))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];

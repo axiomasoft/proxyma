@@ -37,6 +37,7 @@ use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Filament\Actions\SaveCatalog;
 use Proxyma\Filament\CatalogBrowser;
 use Proxyma\Filament\Contracts\CatalogExtension;
+use Proxyma\Filament\Internal\FilamentValue;
 use Proxyma\Filament\ProxymaPlugin;
 use Throwable;
 use UnitEnum;
@@ -205,7 +206,7 @@ abstract class CatalogPage extends Page implements HasTable
                 ->icon('heroicon-o-pencil-square')
                 ->color('gray')
                 ->action(function (array $record): void {
-                    $this->edit((string) $record['id']);
+                    $this->edit(FilamentValue::str($record['id'] ?? null));
                 }),
             ...$this->tableRecordActions(),
         ];
@@ -214,7 +215,7 @@ abstract class CatalogPage extends Page implements HasTable
             ->records(fn (?string $search, int $page, int $recordsPerPage): Paginator => app(CatalogBrowser::class)->page(
                 static::$kind,
                 page: $page,
-                search: (string) ($search ?? ''),
+                search: $search ?? '',
                 perPage: $recordsPerPage,
             ))
             ->columns($columns)

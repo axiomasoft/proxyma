@@ -88,18 +88,29 @@ class BudgetsPage extends OperationsPage
             TextColumn::make('emission_interval_us')
                 ->label('Лимит скорости (GCRA)')
                 ->formatStateUsing(static fn (mixed $state, array $record): string => self::formatGcraRate(
-                    (int) $state,
-                    (int) ($record['burst'] ?? 1),
+                    FilamentValue::int($state ?? 0),
+                    FilamentValue::int($record['burst'] ?? 1),
                 ))
-                ->description(static fn (array $record): string => 'GCRA rate: '.$record['emission_interval_us'].' µs · burst '.$record['burst']),
+                ->description(static fn (array $record): string => 'GCRA rate: '.FilamentValue::str($record['emission_interval_us'] ?? 0).' µs · burst '.FilamentValue::str($record['burst'] ?? 0)),
             TextColumn::make('inflight')
                 ->label('Активные (inflight)')
                 ->badge()
-                ->formatStateUsing(static fn (mixed $state, array $record): string => $state.' / '.($record['max_inflight'] ?? '—'))
-                ->color(static fn (mixed $state, array $record): string => (int) $state >= (int) ($record['max_inflight'] ?? PHP_INT_MAX) ? 'danger' : 'success'),
+                ->formatStateUsing(static fn (mixed $state, array $record): string => FilamentValue::str($state ?? 0).' / '.FilamentValue::str($record['max_inflight'] ?? '—'))
+                ->color(static fn (mixed $state, array $record): string => FilamentValue::int($state ?? 0) >= FilamentValue::int($record['max_inflight'] ?? PHP_INT_MAX) ? 'danger' : 'success'),
             TextColumn::make('quotas')
                 ->label('Календарные квоты UTC')
-                ->formatStateUsing(static fn (mixed $state, array $record): string => self::formatQuotas(is_array($record['quotas'] ?? null) ? $record['quotas'] : []))
+                ->formatStateUsing(static function (mixed $state, array $record): string {
+                    $quotas = [];
+                    if (is_array($record['quotas'] ?? null)) {
+                        foreach ($record['quotas'] as $entry) {
+                            if (is_array($entry)) {
+                                $quotas[] = FilamentValue::assoc($entry);
+                            }
+                        }
+                    }
+
+                    return self::formatQuotas($quotas);
+                })
                 ->wrap(),
             TextColumn::make('next_eligible_at')
                 ->label('Доступен с (UTC)')
@@ -144,7 +155,7 @@ class BudgetsPage extends OperationsPage
                 ->label('Настроить квоту')
                 ->icon('heroicon-o-adjustments-horizontal')
                 ->color('gray')
-                ->action(fn (array $record) => $this->edit((string) $record['id'])),
+                ->action(fn (array $record) => $this->edit(FilamentValue::str($record['id'] ?? null))),
         ];
     }
 
@@ -213,10 +224,10 @@ class BudgetsPage extends OperationsPage
         }
         $parts = [];
         foreach ($quotas as $quota) {
-            $window = (string) ($quota['window'] ?? '');
-            $consumed = $quota['consumed'] ?? '—';
-            $reserved = $quota['reserved'] ?? '—';
-            $limit = $quota['limit'] ?? '—';
+            $window = FilamentValue::str($quota['window'] ?? '');
+            $consumed = FilamentValue::str($quota['consumed'] ?? '—');
+            $reserved = FilamentValue::str($quota['reserved'] ?? '—');
+            $limit = FilamentValue::str($quota['limit'] ?? '—');
             $parts[] = "Fixed UTC calendar {$window}: consumed {$consumed} · reserved {$reserved} · limit {$limit}";
         }
 

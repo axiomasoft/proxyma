@@ -7,6 +7,7 @@ namespace Proxyma\Filament\Pages\Operations;
 use Filament\Tables\Columns\TextColumn;
 use Override;
 use Packman\Attributes\Api;
+use Proxyma\Filament\Internal\FilamentValue;
 
 #[Api(since: '1.0')]
 class AuditPage extends OperationsPage
@@ -47,13 +48,13 @@ class AuditPage extends OperationsPage
                 ->fontFamily('mono'),
             TextColumn::make('entity_type')
                 ->label('Сущность')
-                ->formatStateUsing(static fn (?string $state, array $record): string => $state.':'.substr((string) ($record['entity_id'] ?? ''), 0, 8))
-                ->tooltip(static fn (array $record): string => ($record['entity_type'] ?? '').':'.($record['entity_id'] ?? ''))
+                ->formatStateUsing(static fn (?string $state, array $record): string => ($state ?? '').':'.substr(FilamentValue::str($record['entity_id'] ?? ''), 0, 8))
+                ->tooltip(static fn (array $record): string => FilamentValue::str($record['entity_type'] ?? '').':'.FilamentValue::str($record['entity_id'] ?? ''))
                 ->fontFamily('mono')
                 ->size('xs'),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state, array $record): string => 'r'.($record['previous_revision'] ?? 0).' → r'.$state)
+                ->formatStateUsing(static fn (mixed $state, array $record): string => 'r'.FilamentValue::str($record['previous_revision'] ?? 0).' → r'.FilamentValue::str($state ?? 0))
                 ->color('gray'),
             TextColumn::make('actor_type')
                 ->label('Тип исполнителя')
