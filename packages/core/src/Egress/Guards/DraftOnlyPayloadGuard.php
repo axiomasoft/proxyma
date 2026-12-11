@@ -557,7 +557,7 @@ final readonly class DraftOnlyPayloadGuard
     {
         while ($pos < $length) {
             $ch = $json[$pos];
-            if ($ch !== ' ' && $ch !== "\t" && $ch !== "\n" && $ch !== "\r") {
+            if (! in_array($ch, [' ', "\t", "\n", "\r"], true)) {
                 break;
             }
             $pos++;
@@ -587,7 +587,7 @@ final readonly class DraftOnlyPayloadGuard
     {
         while ($pos < $length) {
             $ch = $json[$pos];
-            if ($ch === ',' || $ch === '}' || $ch === ']' || $ch === ' ' || $ch === "\t" || $ch === "\n" || $ch === "\r") {
+            if (in_array($ch, [',', '}', ']', ' ', "\t", "\n", "\r"], true)) {
                 break;
             }
             $pos++;
@@ -629,13 +629,8 @@ final readonly class DraftOnlyPayloadGuard
     private function isForbiddenField(string $fieldName): bool
     {
         $lower = strtolower($fieldName);
-        foreach (self::STRIPPED_CRYPTO_FIELDS as $forbidden) {
-            if ($lower === strtolower($forbidden)) {
-                return true;
-            }
-        }
 
-        return false;
+        return array_any(self::STRIPPED_CRYPTO_FIELDS, fn (string $forbidden): bool => $lower === strtolower($forbidden));
     }
 
     private static function isJsonContentType(string $contentType): bool
@@ -660,13 +655,8 @@ final readonly class DraftOnlyPayloadGuard
     private function containsForbiddenNonJsonField(string $body): bool
     {
         $lower = strtolower($body);
-        foreach (self::STRIPPED_CRYPTO_FIELDS as $field) {
-            if (str_contains($lower, strtolower($field))) {
-                return true;
-            }
-        }
 
-        return false;
+        return array_any(self::STRIPPED_CRYPTO_FIELDS, fn (string $field): bool => str_contains($lower, strtolower($field)));
     }
 
     private function normalizePath(string $path): string

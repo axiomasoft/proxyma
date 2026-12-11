@@ -144,8 +144,8 @@ final readonly class ProxymaOptions implements OptionsFactory
             extensions: ExtensionsOptions::fromArray($rawExtensions, $path.'.extensions'),
             policy: PolicyOptions::fromArray($rawPolicy, $path.'.policy'),
             schema: $schema,
-            egress: EgressOptions::fromArray($rawEgress, $path.'.egress'),
             privateProxies: $privateProxies,
+            egress: EgressOptions::fromArray($rawEgress, $path.'.egress'),
         );
     }
 

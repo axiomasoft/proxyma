@@ -14,6 +14,7 @@ use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Domain\Catalog\Route;
 use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\Target;
+use Proxyma\Domain\Execution\AttemptResult;
 use Proxyma\Domain\Execution\AuthorizedWireRequest;
 use Proxyma\Domain\Execution\AuthorizedWireSnapshot;
 use Proxyma\Domain\Execution\ClaimCandidate;
@@ -100,7 +101,7 @@ function transportUnitWire(
             egress: new EgressIdentity('egress:proxy'),
             endpointRevision: 1,
         );
-        $proxyDest = (new ProxyResolver($dns, ['proxy.test' => ['127.0.0.1']]))->resolve(
+        $proxyDest = new ProxyResolver($dns, ['proxy.test' => ['127.0.0.1']])->resolve(
             new Endpoint($endpointId, $tenant, $proxyProtocol, 'proxy.test', 8080, revision: 1),
             1000,
         );
@@ -125,7 +126,6 @@ function transportUnitWire(
         timeouts: new RequestTimeoutPolicy(1000, 2000, 5000, 500),
         deadlineAt: new DateTimeImmutable('2099-01-01T00:00:00Z'),
         headers: new PreparedHeaders(['x-unit' => '1']),
-        body: null,
         idempotency: $idempotency,
         purpose: DemandPurpose::Ordinary,
         responseProfile: $responseProfile ?? new ResponseProfile,
@@ -157,7 +157,7 @@ function transportUnitCapability(ConnectionScope $scope, SealedWire $sealed): Au
 
         public function lateRefusal(ClaimCandidate $candidate): void {}
 
-        public function preparedWire(ClaimCandidate $candidate): ?SealedWire
+        public function preparedWire(ClaimCandidate $candidate): SealedWire
         {
             return $this->sealed;
         }
@@ -261,7 +261,7 @@ it('fails fast with Cancelled when directOnly receives a proxy route', function 
     expect($result->failure)->toBe(TransportFailure::Cancelled)
         ->and($result->wireBytes)->toBe(0)
         ->and($capability->isConsumed())->toBeTrue();
-    expect(fn () => $transport->sendOnce($capability))->toThrow(LogicException::class, 'already consumed');
+    expect(fn (): AttemptResult => $transport->sendOnce($capability))->toThrow(LogicException::class, 'already consumed');
 });
 
 it('rejects empty or control-character tempDir in PhysicalHttpTransport constructor', function (string $badDir): void {
@@ -761,7 +761,7 @@ PY;
         );
 
         $transport = new PhysicalHttpTransport($scope, $sealer);
-        $pool = (new ReflectionProperty($transport, 'connections'))->getValue($transport);
+        $pool = new ReflectionProperty($transport, 'connections')->getValue($transport);
 
         // 1. Reusable request with credential A pools an idle keep-alive socket.
         $r1 = $transport->sendOnce(transportUnitCapability($scope, $makeWire('GET', 'Bearer cred-a', IdempotencyClass::ReadOnly)));
@@ -818,7 +818,7 @@ it('binds SOCKS5 proxy by sealed numeric IP without colliding with origin in CUR
     $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
     $route = new Route(new Uuid('00000000-0000-4000-8000-000000000203'), $tenant, 'socks-route', RouteKind::Proxy, $endpointId, true, new EgressIdentity('egress:socks'), endpointRevision: 1);
 
-    $socksProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', 9090, revision: 1), 1000);
+    $socksProxy = new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']])->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', 9090, revision: 1), 1000);
     $request = new WireRequest(
         operationId: Uuid::random(),
         physicalAttemptId: Uuid::random(),
@@ -839,9 +839,9 @@ it('binds SOCKS5 proxy by sealed numeric IP without colliding with origin in CUR
         ->and($socksOptions[CURLOPT_PROXY])->toBe('socks5://127.0.0.1:9090');
 
     // Conflicting HTTPS proxy host:port with distinct IP fails closed before dispatch.
-    $httpsProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Https, 'shared.test', 9090, revision: 1), 1000);
+    $httpsProxy = new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']])->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Https, 'shared.test', 9090, revision: 1), 1000);
     $httpsWire = $sealer->seal($request, $route, $destination, new TlsTrustConfiguration, proxy: $httpsProxy);
-    expect(fn () => $optionsMethod->invoke($transport, $httpsWire))
+    expect(fn (): mixed => $optionsMethod->invoke($transport, $httpsWire))
         ->toThrow(LogicException::class, 'Conflicting sealed origin and HTTPS proxy');
 });
 
@@ -915,7 +915,7 @@ PY;
         );
         $destination = ResolvedUrl::fromPolicy($policy, $url, $context, 1000, $target);
         $route = new Route(new Uuid('00000000-0000-4000-8000-000000000303'), $tenant, 'socks-live', RouteKind::Proxy, $endpointId, true, new EgressIdentity('egress:socks'), endpointRevision: 1);
-        $socksProxy = (new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']]))->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', $port, revision: 1), 1000);
+        $socksProxy = new ProxyResolver($proxyDns, ['shared.test' => ['127.0.0.1']])->resolve(new Endpoint($endpointId, $tenant, ProxyProtocol::Socks5, 'shared.test', $port, revision: 1), 1000);
         $request = new WireRequest(
             operationId: Uuid::random(),
             physicalAttemptId: Uuid::random(),
@@ -1002,11 +1002,11 @@ it('binds verified CA bytes via CURLOPT_CAINFO_BLOB against post-verification ta
 
         // Missing blob option must fail closed for both origin and proxy TLS without falling back to raw paths.
         $resolveCa = new ReflectionMethod($transport, 'resolveCaBundleOption');
-        expect(fn () => $resolveCa->invoke($transport, $tls, $pem, false, 'PROXYMA_UNAVAILABLE_CAINFO_BLOB'))
+        expect(fn (): mixed => $resolveCa->invoke($transport, $tls, $pem, false, 'PROXYMA_UNAVAILABLE_CAINFO_BLOB'))
             ->toThrow(LogicException::class, 'cannot bind in-memory TLS CA bundles')
-            ->and(fn () => $resolveCa->invoke($transport, $tls, $pem, true, 'PROXYMA_UNAVAILABLE_PROXY_CAINFO_BLOB'))
+            ->and(fn (): mixed => $resolveCa->invoke($transport, $tls, $pem, true, 'PROXYMA_UNAVAILABLE_PROXY_CAINFO_BLOB'))
             ->toThrow(LogicException::class, 'cannot bind in-memory TLS CA bundles')
-            ->and(fn () => $resolveCa->invoke($transport, new TlsTrustConfiguration, null, false))
+            ->and(fn (): mixed => $resolveCa->invoke($transport, new TlsTrustConfiguration, null, false))
             ->toThrow(LogicException::class, 'CA bundle changed or is unavailable');
     } finally {
         @unlink($caPath);

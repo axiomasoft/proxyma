@@ -96,13 +96,7 @@ final readonly class PhysicalHttpTransport implements PhysicalTransport
 
         $sanitizedBody = null;
         if ($this->isDraftOnly($wire)) {
-            $contentType = null;
-            foreach ($wire->request->headers->reveal() as $name => $value) {
-                if (strtolower($name) === 'content-type') {
-                    $contentType = $value;
-                    break;
-                }
-            }
+            $contentType = array_find($wire->request->headers->reveal(), fn ($value, $name): bool => strtolower($name) === 'content-type');
             $decision = $this->draftOnlyGuard->guard(
                 method: $wire->request->method,
                 uri: $wire->request->url->reveal(),

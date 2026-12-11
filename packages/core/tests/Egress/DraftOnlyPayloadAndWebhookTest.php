@@ -180,7 +180,7 @@ it('preserves clean JSON byte-for-byte, strips signature fields safely, and fail
         ->and($deepDecision['status'])->toBe(403)
         ->and($deepDecision['error_code'])->toBe(DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON)
         ->and($deepDecision['body'])->toBeNull();
-    expect(fn () => $guard->assertAllowedAndSanitize('POST', '/v1/payment-drafts', $deepNestedJson, draftOnly: true))
+    expect(fn (): array => $guard->assertAllowedAndSanitize('POST', '/v1/payment-drafts', $deepNestedJson, draftOnly: true))
         ->toThrow(RuntimeException::class, DraftOnlyPayloadGuard::ERROR_CODE_INVALID_JSON);
 
     // 4. R2 Finding #7: Malformed JSON carrying signature fields MUST also fail closed with 403.
@@ -304,9 +304,9 @@ it('enforces replay retention strictly exceeding 2x clock skew, race-safe locked
 
     // M10 (R2): Reject jtiRetentionSeconds <= 2 * maxClockSkewSeconds so a webhook accepted at
     // `iat - skew` cannot be replayed before `iat + skew` expires.
-    expect(fn () => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 300, replayDirectory: $replayDir))
+    expect(fn (): PxmWebhookVerifier => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 300, replayDirectory: $replayDir))
         ->toThrow(InvalidArgumentException::class)
-        ->and(fn () => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 600, replayDirectory: $replayDir))
+        ->and(fn (): PxmWebhookVerifier => new PxmWebhookVerifier(maxClockSkewSeconds: 300, jtiRetentionSeconds: 600, replayDirectory: $replayDir))
         ->toThrow(InvalidArgumentException::class);
 
     try {
@@ -549,7 +549,7 @@ it('isolates GOST TLS 1.2 / 1.3 mTLS client certificates strictly per tenant and
         ->and($registry->isDraftOnly('tenant-200', 'gw-bank-a'))->toBeFalse();
 
     // Cross-tenant lookup MUST fail closed (isolated per tenant/gateway).
-    expect(fn () => $registry->resolveForTenant('tenant-200', 'gw-bank-a'))
+    expect(fn (): array => $registry->resolveForTenant('tenant-200', 'gw-bank-a'))
         ->toThrow(RuntimeException::class);
 
     // Weak non-GOST cipher MUST be rejected.
@@ -662,7 +662,7 @@ it('enforces DraftOnlyPayloadGuard inside PhysicalHttpTransport::sendOnce() for 
 
             public function lateRefusal(ClaimCandidate $candidate): void {}
 
-            public function preparedWire(ClaimCandidate $candidate): ?SealedWire
+            public function preparedWire(ClaimCandidate $candidate): SealedWire
             {
                 return $this->sealed;
             }

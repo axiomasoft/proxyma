@@ -20,7 +20,7 @@ use Proxyma\Infrastructure\Database\ConnectionScope;
 final class ResponseReader
 {
     /** @var resource|null */
-    private $stream = null;
+    private $stream;
 
     private ?string $tempPath = null;
 
