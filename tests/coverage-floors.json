@@ -1,0 +1,19 @@
+{
+  "format": "coverage-floors/v1",
+  "floors": {
+    "packages/core/src": 85.8,
+    "packages/filament/src": 84.2,
+    "packages/core/src/Application/Admission": 92.0,
+    "packages/core/src/Infrastructure/Admission": 93.5,
+    "packages/core/src/Application/Recovery": 90.6,
+    "packages/core/src/Application/Execution": 77.4,
+    "packages/core/src/Application/Health": 93.5,
+    "packages/core/src/Application/Policy": 86.4,
+    "packages/core/src/Domain/Policy": 86.9,
+    "packages/core/src/Egress": 88.4,
+    "packages/core/src/Webhooks": 87.0,
+    "packages/core/src/Infrastructure/Database": 94.5,
+    "packages/core/src/Infrastructure/Http": 87.1,
+    "packages/core/src/Tls": 92.0
+  }
+}
