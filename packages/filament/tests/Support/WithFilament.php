@@ -47,6 +47,8 @@ trait WithFilament
         parent::getEnvironmentSetUp($app);
         // В runner исходники и vendor доступны только для чтения.
         $app['config']->set('view.compiled', sys_get_temp_dir().'/proxyma-filament-views-'.getmypid());
+        // Assertions in this suite pin the Russian operator copy, so the locale is explicit instead of the Testbench default.
+        $app['config']->set('app.locale', 'ru');
     }
 
     protected function getPackageProviders($app): array
