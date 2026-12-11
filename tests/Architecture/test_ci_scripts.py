@@ -186,6 +186,13 @@ class MutationGuardTest(unittest.TestCase):
         with self.assertRaises(mutation.MutationRunError):
             mutation.verify(self.profile, 0, f'RUN {self.source}\nMutations: 5 untested, 15 tested\nScore: 75.00%')
 
+    def test_coloured_ci_summary_is_parsed(self):
+        coloured = ('\x1b[39;22m\x1b[90mMutations:\x1b[39m\x1b[39;1m \x1b[39;22m\x1b[31;1m26 untested\x1b[39;22m'
+                    '\x1b[90m,\x1b[39m \x1b[32;1m138 tested\x1b[39;22m\n  \x1b[90mScore:\x1b[39m     84.15%\n')
+        outcome = mutation.parse_outcome(coloured)
+        self.assertEqual(outcome.counts, {'untested': 26, 'tested': 138})
+        self.assertEqual(outcome.score, 84.15)
+
     def test_profiles_point_at_real_files(self):
         for name in ('finite-executor', 'egress-guard', 'webhook-verifier'):
             self.assertGreater(mutation.load_profile(name).min_score, 0)

@@ -90,8 +90,14 @@ def mutate_command(profile: Profile) -> list[str]:
             '--class=' + ','.join(profile.classes), *profile.tests]
 
 
+ANSI = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
+
+
 def parse_outcome(output: str) -> Outcome:
     # Pest prints e.g. "Mutations: 2 escaped, 3 untested, 36 tested" and "Score: 92.68%".
+    # Locally laravel/pao emits JSON with plain lines; on a CI runner Pest colours the summary,
+    # so escape codes sit between "Mutations:" and the counts and must be stripped first.
+    output = ANSI.sub('', output)
     summary = re.search(r'Mutations:\s*((?:\d+ [a-z]+(?:, )?)+)', output)
     score = re.search(r'Score:\s*([0-9]+(?:\.[0-9]+)?)%', output)
     if summary is None or score is None:
