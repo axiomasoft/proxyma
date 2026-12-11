@@ -173,14 +173,15 @@ it('refusal после latestStart не возвращает charge и не ра
     $this->claims = $this->app->make(ClaimSend::class);
     [$permit, $input, $wire] = $this->prepareClaim();
     $candidate = $this->claims->claim($permit, $input, $wire);
-    $spent = $this->accounting();
+    $spent = $this->sendDebt();
     $cap = $beforeActivation ? null : $this->claims->activate($candidate);
     $now = $candidate->conservativeLatestStartNs($input->request->timeouts->totalWithCleanupMarginNs()) + 1;
     expect(fn () => $beforeActivation ? $this->claims->activate($candidate) : $this->emit($cap))->toThrow(LogicException::class, 'expired');
-    expect($this->emitted)->toBe(0)->and($this->accounting())->toBe($spent)
+    expect($this->emitted)->toBe(0)->and($this->sendDebt())->toBe($spent)
         ->and($this->table('permits')->value('state'))->toBe('unknown_after_authorization')
         ->and($this->table('attempts')->value('dispatch_outcome'))->toBe('not_dispatched')
         ->and($this->table('attempts')->value('dispatch_refused_at'))->not->toBeNull();
+    $this->assertLeaseReleased();
     $migration = require dirname(__DIR__, 2).'/database/migrations/2026_11_10_000007_add_dispatch_refusal_evidence.php';
     expect(fn () => $migration->down())->toThrow(LogicException::class, 'history prevents rollback');
     expect(fn () => $this->claims->claim($permit, $input, $wire))->toThrow(AdmissionRejected::class, 'already_claimed');

@@ -65,4 +65,23 @@ trait ReservationFixtures
     {
         return array_map(static fn ($row): array => (array) $row, $this->table('budgets')->orderBy('scope_key')->orderBy('tenant_key')->select(['id', 'tat', 'send_tat', 'inflight'])->get()->all());
     }
+
+    /**
+     * Send debt that a refused dispatch must keep. Unlike accounting() it excludes inflight, which is the lease
+     * and is released together with the refusal.
+     *
+     * @return list<array<string, mixed>>
+     */
+    protected function sendDebt(): array
+    {
+        return array_map(static fn ($row): array => (array) $row, $this->table('budgets')->orderBy('scope_key')->orderBy('tenant_key')->select(['id', 'tat', 'send_tat'])->get()->all());
+    }
+
+    /** The lease of a permit refused before any byte was sent is released at once, not reaped after expires_at. */
+    protected function assertLeaseReleased(): void
+    {
+        expect($this->table('permits')->value('lease_released_at'))->not->toBeNull()
+            ->and((int) $this->table('budgets')->sum('inflight'))->toBe(0)
+            ->and($this->table('reservations')->pluck('state')->unique()->values()->all())->toBe(['released']);
+    }
 }

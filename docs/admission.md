@@ -298,7 +298,8 @@ lifecycle, immutable wire fingerprint, срок permit с total timeout + cleanu
 все reservation references и отдельную send eligibility каждого budget. GCRA
 сравнивается как integer/numeric microseconds. Permit authorization, advancement
 `send_tat`, reserved→spent references, operation attempt count и immutable attempt
-fact сохраняются одной transaction; inflight остаётся lease до completion/reaping.
+fact сохраняются одной transaction; inflight остаётся lease до completion/reaping
+(или до доказанного отказа отправки, см. ниже).
 Fixed UTC quotas проверяются этим же CAS; stale window вызывает NeedsReplan
 с release старой reservation после outer rollback.
 
@@ -319,6 +320,9 @@ interval, поэтому SQL wait и commit delay сокращают окно. S
 
 Поздний отказ на activation/consume сохраняет `unknown_after_authorization` и
 `dispatch_outcome=not_dispatched` без возврата send debt или повторного claim.
+Отказ доказывает, что байты не покидали процесс, поэтому в той же transaction
+освобождается lease (`lease_released_at`, `inflight`, budget references);
+`tat`, `send_tat` и израсходованная quota остаются списанными.
 При аварии остаётся durable authorized/unknown identity для reconciliation;
 exactly-once remote effect не обещается. Receipt остаётся независимым фактом даже
 после потери owner. Реальный HTTP transport и replay проверяются в P5.3; здесь
