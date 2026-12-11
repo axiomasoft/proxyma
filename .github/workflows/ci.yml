@@ -1,5 +1,9 @@
-name: quality
+name: CI
 
+# Job graph: a fast preflight (contract, workflow audit, Composer, lint, tool tests) gates four
+# independent jobs that run in parallel; `ci-gate` is the single required check. Slow, noisy
+# checks (mutation, repeated runs, forward compatibility) live in deep-checks.yml and start by
+# hand only. See docs/testing.md, "CI".
 on:
   push:
     branches: [main]
@@ -10,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: quality-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -18,16 +22,31 @@ env:
   COMPOSER_CACHE_DIR: /tmp/composer-cache
 
 jobs:
-  static:
-    name: lint, analysis, unit
+  preflight:
+    name: Preflight (contract, zizmor, Composer, lint)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
       - name: Checkout Proxyma
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: proxyma
           persist-credentials: false
+
+      - name: CI contract
+        working-directory: proxyma
+        run: python3 -B scripts/ci-contract.py
+
+      # Workflow security audit (template injection, credential persistence, impostor commits,
+      # known-vulnerable actions). The action installs a hash-locked zizmor; any finding fails.
+      - name: zizmor (workflow security)
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: 1.33.1
+          inputs: proxyma/.github
+          config: proxyma/.github/zizmor.yml
+          advanced-security: false
+          annotations: true
 
       - name: Prepare Packman, PHP, and dependencies
         uses: ./proxyma/.github/actions/prepare
@@ -39,9 +58,36 @@ jobs:
           composer validate --no-check-publish --working-dir=packages/core
           composer validate --no-check-publish --working-dir=packages/filament
 
+      # Fails on any security advisory against composer.lock. Abandoned packages are listed but
+      # do not fail: the only one is a transitive dev tool without a replacement (QUALITY-PROPOSALS.md).
+      - name: Composer audit
+        working-directory: proxyma
+        run: composer audit --locked --abandoned=report
+
       - name: Lint
         working-directory: proxyma
         run: composer lint:check
+
+      - name: Python tool tests
+        working-directory: proxyma
+        run: |
+          python3 -B scripts/test-rig-selftest.py
+          python3 -B -m unittest tests/Architecture/test_acceptance_report.py tests/Architecture/test_ci_scripts.py
+
+  static:
+    name: Static analysis and API gates
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
 
       - name: Static analysis
         working-directory: proxyma
@@ -67,21 +113,120 @@ jobs:
         working-directory: proxyma
         run: composer config-schema
 
-      - name: Unit tests
-        working-directory: proxyma
-        run: composer test
+  # The whole non-docker suite (unit + every `pg` test) against a PostgreSQL service, with
+  # line coverage and per-path floors (tests/coverage-floors.json). The rig below stays the
+  # qualification run with the private fixture network; this job is the fast, measured one.
+  tests:
+    name: Tests and coverage (PHP 8.4, PostgreSQL 17)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Same image digest as docker/compose.test.yml (service images cannot read `env`).
+    services:
+      postgres:
+        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: proxyma_test
+          POSTGRES_PASSWORD: proxyma-test-only
+          POSTGRES_DB: proxyma_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U proxyma_test -d proxyma_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGSQL_HOST: 127.0.0.1
+      PGSQL_PORT: "5432"
+      PGSQL_DATABASE: proxyma_test
+      PGSQL_USERNAME: proxyma_test
+      PGSQL_PASSWORD: proxyma-test-only
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
 
-      - name: Python checks
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+        with:
+          coverage: pcov
+
+      - name: Unit and PostgreSQL suites with coverage
         working-directory: proxyma
         run: |
-          python3 -B scripts/test-rig-selftest.py
-          python3 -B -m unittest tests/Architecture/test_acceptance_report.py
+          mkdir -p build/junit build/coverage
+          vendor/bin/pest --exclude-group=docker-rig --coverage-clover build/coverage/clover.xml --log-junit build/junit/tests.xml
+
+      - name: Coverage floors
+        working-directory: proxyma
+        run: python3 -B scripts/coverage-floors.py build/coverage/clover.xml --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ github.sha }}
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            proxyma/build/junit/
+            proxyma/build/coverage/clover.xml
+
+  # Squawk on the SQL each migration really executes (rendered against a throwaway schema),
+  # compared with a shrink-only baseline of the findings already shipped in 1.0 migrations.
+  migrations:
+    name: Migration lint (Squawk)
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        env:
+          POSTGRES_USER: proxyma_test
+          POSTGRES_PASSWORD: proxyma-test-only
+          POSTGRES_DB: proxyma_test
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U proxyma_test -d proxyma_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGSQL_HOST: 127.0.0.1
+      PGSQL_PORT: "5432"
+      PGSQL_DATABASE: proxyma_test
+      PGSQL_USERNAME: proxyma_test
+      PGSQL_PASSWORD: proxyma-test-only
+      PACKMAN_TEST_DESTRUCTIVE_OPT_IN: "1"
+      SQUAWK_VERSION: 2.75.0
+      SQUAWK_SHA256: 52aca7f94616f2fee276d6815ed96d34f307e74227166a20ff3f7318d56369ca
+    steps:
+      - name: Checkout Proxyma
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: proxyma
+          persist-credentials: false
+
+      - name: Prepare Packman, PHP, and dependencies
+        uses: ./proxyma/.github/actions/prepare
+
+      - name: Install Squawk
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL -o "$RUNNER_TEMP/squawk" \
+            "https://github.com/sbdchd/squawk/releases/download/v$SQUAWK_VERSION/squawk-linux-musl-x64"
+          echo "$SQUAWK_SHA256  $RUNNER_TEMP/squawk" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/squawk"
+
+      - name: Render migration SQL and lint it
+        working-directory: proxyma
+        run: |
+          php scripts/migration-sql.php build/migration-sql
+          python3 -B scripts/squawk-migrations.py build/migration-sql --squawk "$RUNNER_TEMP/squawk"
 
   rig:
     name: isolated PostgreSQL rig
+    needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 180
-    needs: static
     steps:
       - name: Checkout Proxyma
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -130,3 +275,18 @@ jobs:
             proxyma/build/junit/
             proxyma/build/test-report.json
             proxyma/build/installation-*.log
+
+  # The one check to require on main: it fails when any job failed, was cancelled or skipped.
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs: [preflight, static, tests, migrations, rig]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e 'to_entries | all(.value.result == "success")' <<< "$NEEDS" > /dev/null

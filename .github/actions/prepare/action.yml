@@ -1,5 +1,16 @@
 name: Prepare
-description: Check out Packman, set up Node.js LTS and PHP 8.4, and install locked dependencies.
+description: Check out Packman, set up Node.js LTS and PHP, and install locked dependencies.
+
+inputs:
+  php-version:
+    description: PHP version for setup-php (the qualification runtime is 8.4).
+    default: "8.4"
+  coverage:
+    description: Coverage driver for setup-php (none or pcov).
+    default: none
+  ini-values:
+    description: Extra php.ini values for setup-php (comma-separated).
+    default: ''
 
 runs:
   using: composite
@@ -22,9 +33,10 @@ runs:
     - name: Setup PHP
       uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
       with:
-        php-version: "8.4"
+        php-version: ${{ inputs.php-version }}
         tools: composer:2.11.2
-        coverage: none
+        coverage: ${{ inputs.coverage }}
+        ini-values: ${{ inputs.ini-values }}
         extensions: curl, pdo_pgsql, pdo_sqlite, mbstring, openssl, intl, gd, bcmath, zip, gmp, pcntl
 
     - name: Cache Composer downloads
