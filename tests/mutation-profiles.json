@@ -1,0 +1,36 @@
+{
+  "format": "mutation-profiles/v1",
+  "profiles": {
+    "finite-executor": {
+      "classes": [
+        "Proxyma\\Application\\Execution\\FiniteOutboundExecutor"
+      ],
+      "tests": [
+        "packages/core/tests/Unit/FiniteOutboundExecutorTest.php"
+      ],
+      "min_score": 83,
+      "min_mutants": 150
+    },
+    "egress-guard": {
+      "classes": [
+        "Proxyma\\Egress\\Guards\\DraftOnlyPayloadGuard"
+      ],
+      "tests": [
+        "packages/core/tests/Egress/DraftOnlyPayloadAndWebhookTest.php"
+      ],
+      "min_score": 64,
+      "min_mutants": 380
+    },
+    "webhook-verifier": {
+      "classes": [
+        "Proxyma\\Webhooks\\PxmWebhookVerifier"
+      ],
+      "tests": [
+        "packages/core/tests/Egress/DraftOnlyPayloadAndWebhookTest.php",
+        "packages/core/tests/Unit/WebhookVerifierRejectionTest.php"
+      ],
+      "min_score": 97,
+      "min_mutants": 1000
+    }
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "format": "squawk-baseline/v1",
+  "migrations": {
+    "2026_11_09_000001_create_pxm_authority_tables": {
+      "adding-foreign-key-constraint": 1,
+      "constraint-missing-not-valid": 1,
+      "require-concurrent-index-creation": 16
+    },
+    "2026_11_10_000002_add_tenant_authorization": {
+      "adding-foreign-key-constraint": 2,
+      "adding-not-nullable-field": 1,
+      "ban-drop-constraint": 2,
+      "constraint-missing-not-valid": 4,
+      "require-concurrent-index-creation": 2
+    },
+    "2026_11_10_000004_add_panel_slot_bindings": {
+      "ban-drop-constraint": 1,
+      "disallowed-unique-constraint": 1
+    },
+    "2026_11_10_000005_add_bounded_demand_queue": {
+      "constraint-missing-not-valid": 3,
+      "disallowed-unique-constraint": 1,
+      "require-concurrent-index-creation": 2
+    },
+    "2026_11_10_000006_add_atomic_reservations": {
+      "adding-foreign-key-constraint": 2,
+      "adding-not-nullable-field": 1,
+      "ban-drop-constraint": 2,
+      "constraint-missing-not-valid": 5
+    },
+    "2026_11_10_000007_add_dispatch_refusal_evidence": {
+      "constraint-missing-not-valid": 1
+    },
+    "2026_11_10_000008_add_fixed_window_quotas": {
+      "adding-foreign-key-constraint": 1,
+      "ban-drop-constraint": 3,
+      "constraint-missing-not-valid": 7,
+      "disallowed-unique-constraint": 1
+    },
+    "2026_11_10_000009_add_recovery": {
+      "constraint-missing-not-valid": 1,
+      "disallowed-unique-constraint": 2,
+      "require-concurrent-index-creation": 1
+    },
+    "2026_11_10_000011_add_origin_cooldown": {
+      "constraint-missing-not-valid": 1
+    },
+    "2026_11_10_000012_protect_health_facts": {
+      "require-concurrent-index-creation": 2
+    },
+    "2026_11_10_000013_pin_health_claims": {
+      "adding-foreign-key-constraint": 1,
+      "constraint-missing-not-valid": 2
+    }
+  }
+}

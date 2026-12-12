@@ -80,7 +80,10 @@
         "refactor": "vendor/bin/rector process",
         "refactor:check": "vendor/bin/rector process --dry-run",
         "test": "vendor/bin/pest --exclude-group=pg --exclude-group=docker-rig",
-        "test:coverage": "vendor/bin/pest --coverage --min=90 --exclude-group=docker-rig",
+        "test:coverage": [
+            "vendor/bin/pest --exclude-group=docker-rig --coverage-clover build/coverage/clover.xml",
+            "python3 -B scripts/coverage-floors.py build/coverage/clover.xml"
+        ],
         "test:pg": "vendor/bin/pest --group=pg",
         "gate": "@php vendor/bin/packman gate",
         "php-api": "@php vendor/bin/packman php-api --check",

@@ -1,0 +1,7 @@
+# zizmor runs in CI preflight with the default (regular) persona; any finding fails the job.
+rules:
+  # Proxyma is checked out under `proxyma/` next to Packman, so the shared setup is the local
+  # action `./proxyma/.github/actions/prepare`. A local path cannot point at another
+  # repository, and the CI contract (scripts/ci-contract.py) pins every remote action by SHA.
+  self-repository:
+    disable: true

@@ -1,0 +1,19 @@
+# Squawk lints the SQL every migration really executes (scripts/migration-sql.php renders it,
+# scripts/squawk-migrations.py compares the findings with tests/squawk-baseline.json).
+# It is tuned to the statements that lock or rewrite a live table on upgrade: indexes without
+# CONCURRENTLY, constraints and foreign keys without NOT VALID, unique constraints, NOT NULL
+# columns and dropped constraints.
+pg_version = "17.0"
+
+excluded_rules = [
+    # Migrations run inside one transaction per migration; IF [NOT] EXISTS would hide schema
+    # drift that the tests are meant to catch instead of making the statement retry-safe.
+    "prefer-robust-stmts",
+    # Integer widths are part of the schema design (bounded counters and revisions), not a lock hazard.
+    "prefer-bigint-over-int",
+    # Squawk wants SET lock_timeout / statement_timeout inside each file. Packman runs every
+    # migration on the host connection, so the timeout belongs to the migration run; see
+    # QUALITY-PROPOSALS.md.
+    "require-lock-timeout",
+    "require-statement-timeout",
+]
