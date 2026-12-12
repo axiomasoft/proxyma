@@ -189,7 +189,7 @@ final readonly class ReconcileRepository
                 WHERE r.state IN ('reserved','spent') AND p.lease_released_at IS NULL GROUP BY r.budget_id";
             $ids = RowValues::strList($db->table($t['budgets'].' as b')
                 ->where('b.tenant_key', $tenant->value)
-                ->leftJoin($db->raw("($active) as a"), 'a.budget_id', '=', 'b.id')
+                ->leftJoinSub($active, 'a', 'a.budget_id', '=', 'b.id')
                 ->whereRaw('b.inflight <> coalesce(a.n,0)')
                 ->orderByRaw('b.scope_key COLLATE "C"')->limit($limit)
                 ->lock('FOR UPDATE OF b SKIP LOCKED')->pluck('b.id')->all());
