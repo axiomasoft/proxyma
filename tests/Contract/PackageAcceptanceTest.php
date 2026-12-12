@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Proxyma\Application\Execution\DestinationPolicy;
 use Proxyma\Application\Extensions\DefinitionRegistry;
 use Proxyma\Application\Policy\SettingRegistry;
+use Proxyma\Application\Recovery\Reconciler;
 use Proxyma\Application\Recovery\RetentionPruner;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Execution\OutboundClient;
@@ -200,6 +201,12 @@ it('public send удерживает unknown и consumed quota после transp
         ->and($transport->calls)->toBe(1)
         ->and($this->table('attempts')->value('status'))->toBe('unknown_after_authorization')
         ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2);
+    expect((int) $this->table('budgets')->sum('inflight'))->toBe(0);
+    $this->table('budgets')->where('tenant_key', $this->tenant->value)->update(['inflight' => 50]);
+    $recovery = $this->app->make(Reconciler::class);
+    expect($recovery->run($this->tenant)->changed)->toBeGreaterThan(0)
+        ->and((int) $this->table('budgets')->sum('inflight'))->toBe(0)
+        ->and($recovery->run($this->tenant)->changed)->toBe(0);
     $this->app->make(RetentionPruner::class)->prune($this->tenant, limit: 32);
     expect($this->table('attempts')->count())->toBe(1)->and($this->quotaCounts())->toBe($quota)
         ->and($this->table('permits')->whereNotNull('authorized_at')->count())->toBe(1);

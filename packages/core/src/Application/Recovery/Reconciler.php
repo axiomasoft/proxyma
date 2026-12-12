@@ -52,7 +52,7 @@ final readonly class Reconciler
                     $w->whereExists(static function (Builder $q) use ($permitsTable): void {
                         $q->selectRaw('1')->from($permitsTable)->whereColumn('p.operation_id', 'o.id')->whereNull('p.lease_released_at')
                             ->where(static function (Builder $p): void {
-                                $p->whereRaw('p.expires_at <= clock_timestamp()')->orWhere(static function (Builder $s): void {
+                                $p->where('p.state', 'unknown_after_authorization')->orWhereRaw('p.expires_at <= clock_timestamp()')->orWhere(static function (Builder $s): void {
                                     $s->where('p.state', 'reserved')->where(static function (Builder $o): void {
                                         $o->where('o.status', '<>', 'active')->orWhereNotNull('o.revoked_at')->orWhereRaw('o.deadline <= clock_timestamp()');
                                     });
@@ -75,6 +75,7 @@ final readonly class Reconciler
         $locked = 0;
         $changed = 0;
         try {
+            $changed += $this->repository->repairInflight($tenant, $limit);
             foreach ($ids as $id) {
                 $count = $this->transactions->run(function ($tx) use ($tenant, $id, $db, $t): ?int {
                     $root = $this->repository->root($tenant, $id, $tx, true);

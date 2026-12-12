@@ -177,6 +177,33 @@ final readonly class ReconcileRepository
         PackageSchema::query($this->scope->connection, 'permits')->where('id', $permitId)->update(['lease_released_at' => $this->scope->connection->raw('clock_timestamp()')]);
     }
 
+    /** Count unreleased leases, never refund spent quota or change send debt. */
+    public function repairInflight(TenantKey $tenant, int $limit): int
+    {
+        $db = $this->scope->connection;
+        $t = PackageSchema::tables($db);
+
+        return $db->transaction(static function () use ($db, $t, $tenant, $limit): int {
+            $active = "SELECT r.budget_id, count(*) AS n FROM {$t['reservations']} r
+                JOIN {$t['permits']} p ON p.id = r.permit_id
+                WHERE r.state IN ('reserved','spent') AND p.lease_released_at IS NULL GROUP BY r.budget_id";
+            $ids = RowValues::strList($db->table($t['budgets'].' as b')
+                ->where('b.tenant_key', $tenant->value)
+                ->leftJoin($db->raw("($active) as a"), 'a.budget_id', '=', 'b.id')
+                ->whereRaw('b.inflight <> coalesce(a.n,0)')
+                ->orderByRaw('b.scope_key COLLATE "C"')->limit($limit)
+                ->lock('FOR UPDATE OF b SKIP LOCKED')->pluck('b.id')->all());
+            if ($ids === []) {
+                return 0;
+            }
+
+            // Fresh READ COMMITTED snapshot after acquiring the same locks as reserve/release.
+            return $db->update("UPDATE {$t['budgets']} b SET inflight = coalesce(
+                (SELECT a.n FROM ($active) a WHERE a.budget_id=b.id),0)
+                WHERE b.tenant_key=? AND b.id=ANY(?::uuid[])", [$tenant->value, '{'.implode(',', $ids).'}']);
+        });
+    }
+
     /** @param ReconcileState $state */
     public function expire(object $root, array $state): int
     {
@@ -190,7 +217,7 @@ final readonly class ReconcileRepository
         foreach ($state['permits'] as $permit) {
             $permitId = RowValues::colStr($permit, 'id');
             $status = PermitState::from(RowValues::colStr($permit, 'state'));
-            if (($status === PermitState::Reserved && $dead) || new DateTimeImmutable(RowValues::colStr($permit, 'expires_at')) <= $now) {
+            if ($status === PermitState::UnknownAfterAuthorization || ($status === PermitState::Reserved && $dead) || new DateTimeImmutable(RowValues::colStr($permit, 'expires_at')) <= $now) {
                 if ($status === PermitState::Reserved) {
                     $status->transitionTo(PermitState::ExpiredBeforeSend);
                     $db->table($t['permits'])->where('id', $permitId)->where('state', 'reserved')->update(['state' => 'expired_before_send']);
