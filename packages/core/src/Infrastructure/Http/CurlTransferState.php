@@ -18,6 +18,8 @@ final class CurlTransferState
     private const array ALLOWED_RESPONSE_HEADERS = [
         'content-type',
         'content-length',
+        'content-range',
+        'accept-ranges',
         'content-encoding',
         'content-disposition',
         'etag',

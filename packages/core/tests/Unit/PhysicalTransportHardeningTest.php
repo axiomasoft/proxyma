@@ -393,6 +393,27 @@ it('isolates pooled cURL multi handles by reuse key, closes on failure, and boun
     expect($pool->count())->toBe(0);
 });
 
+it('preserves range metadata only from the final response for resumable downloads', function (int $status, ?string $range): void {
+    $state = new CurlTransferState(new ResponseProfile, transportUnitScope(), 65_536);
+    $state->writeHeader("HTTP/1.1 103 Early Hints\r\n");
+    $state->writeHeader("Content-Range: bytes 0-7/16\r\n");
+    $state->writeHeader("HTTP/2 {$status}\r\n");
+    $state->writeHeader("Accept-Ranges: bytes\r\n");
+    $state->writeHeader("Set-Cookie: ignored=1\r\n");
+    if ($range !== null) {
+        $state->writeHeader("cOnTeNt-RaNgE: {$range}\r\n");
+    }
+
+    expect($state->status)->toBe($status)
+        ->and($state->headers['accept-ranges'])->toBe(['bytes'])
+        ->and($state->headers['content-range'] ?? [])->toBe($range === null ? [] : [$range])
+        ->and($state->headers)->not->toHaveKey('set-cookie');
+})->with([
+    'partial response' => [206, 'bytes 8-15/16'],
+    'unsatisfied range' => [416, 'bytes */16'],
+    'full response' => [200, null],
+]);
+
 it('classifies CONNECT 502/503/504 as ProxyConnect and post-CONNECT-200 origin drops as Connect', function (): void {
     $scope = transportUnitScope();
     [$sealer, $proxyWire] = transportUnitWire($scope, routeKind: RouteKind::Proxy);

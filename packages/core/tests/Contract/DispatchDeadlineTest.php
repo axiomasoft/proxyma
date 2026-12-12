@@ -49,6 +49,7 @@ it('latestStart после authorization запрещает activation или ph
     $prepared = $this->physicalPrepared();
     [$permit, $input, $wire] = $prepared;
     $candidate = $this->claims->claim($permit, $input, $wire);
+    $debt = $this->sendDebt();
     $cap = $beforeActivation ? null : $this->claims->activate($candidate);
     $now = $candidate->conservativeLatestStartNs($wire->request->timeouts->totalWithCleanupMarginNs()) + 1;
     expect(fn () => $beforeActivation ? $this->claims->activate($candidate) : $this->transport->sendOnce($cap))->toThrow(LogicException::class, 'expired');
@@ -57,6 +58,18 @@ it('latestStart после authorization запрещает activation или ph
         ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2)
         ->and(fn () => $this->claims->claim(...$prepared))->toThrow(AdmissionRejected::class, 'already_claimed');
     $this->assertLeaseReleased();
+    $releasedAt = $this->table('permits')->value('lease_released_at');
+    $refusedAt = $this->table('attempts')->value('dispatch_refused_at');
+
+    $this->transactions->lateRefusal($candidate);
+    $this->sqlClock(new DateTimeImmutable('+1 hour')->format(DATE_ATOM));
+    $this->app->make(Reconciler::class)->run($this->tenant);
+
+    $this->assertLeaseReleased();
+    expect($this->table('permits')->value('lease_released_at'))->toBe($releasedAt)
+        ->and($this->table('attempts')->value('dispatch_refused_at'))->toBe($refusedAt)
+        ->and($this->sendDebt())->toBe($debt)
+        ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2);
 })->with([true, false]);
 
 it('active SQL transaction запрещает physical preparation и consume без socket bytes', function (): void {
@@ -161,10 +174,14 @@ it('SIGKILL после authorization и после actual origin bytes оста�
             expect($signal->getSignal())->toBe(9);
         }
         expect($worker->getTermSignal())->toBe(9)->and($this->table('attempts')->value('receipt_digest'))->toBeNull();
+        expect($this->table('permits')->value('lease_released_at'))->toBeNull()
+            ->and((int) $this->table('budgets')->sum('inflight'))->toBeGreaterThan(0);
         $this->sqlClock(new DateTimeImmutable('+1 hour')->format(DATE_ATOM));
         $reconciler = $this->app->make(Reconciler::class);
         $reconciler->run($this->tenant);
         expect($this->table('permits')->value('state'))->toBe('unknown_after_authorization')
+            ->and($this->table('attempts')->value('dispatch_outcome'))->toBe('unknown')
+            ->and($this->table('attempts')->value('dispatch_refused_at'))->toBeNull()
             ->and((int) $this->table('budgets')->sum('inflight'))->toBe(0)
             ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2)
             ->and($this->socket->events('origin'))->toHaveCount($checkpoint === 'after_authorization' ? 0 : 1)
