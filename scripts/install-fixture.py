@@ -65,6 +65,14 @@ def main():
     parser.add_argument('--lane', choices=LANES)
     parser.add_argument('--destination', type=Path)
     args = parser.parse_args()
+    destination = args.destination
+    if args.action == 'install' and (
+        not args.lane or destination is None
+        or destination.parent.resolve() != Path(tempfile.gettempdir()).resolve()
+        or not destination.name.startswith('pxm_install_')
+        or destination.exists() or destination.is_symlink()
+    ):
+        raise ValueError('install requires --lane and a new pxm_install_* directory under the system temporary directory')
     if args.action == 'prepare':
         BUILD.mkdir(parents=True, exist_ok=True)
         composer_path = shutil.which('composer')
@@ -106,9 +114,6 @@ def main():
             action = 'update' if args.refresh_locks else 'install'
             composer(action, '--prefer-dist', '--no-dev', cwd=ROOT / 'tests/Fixtures/Consumers' / consumer)
         return
-    destination = args.destination
-    if not args.lane or destination is None or destination.parent.resolve() != Path(tempfile.gettempdir()).resolve() or not destination.name.startswith('pxm_install_'):
-        raise ValueError('install requires --lane and a new pxm_install_* directory under the system temporary directory')
     destination.mkdir()
     populate(args.lane, destination)
     composer('install', '--prefer-dist', '--no-dev', cwd=destination, offline=True)

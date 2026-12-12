@@ -21,7 +21,7 @@ SQLite in-memory из того же `phpunit.xml` не является authorit
 PostgreSQL на хосте и без живого crawl или платных API:
 
 ```bash
-make test-up && make test-all
+make test-up && make test-prepare && make test-all
 ```
 
 Покрытие с порогами по путям — `./bin/php84 composer test:coverage` (pcov и та же база).

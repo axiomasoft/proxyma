@@ -46,6 +46,6 @@ composer test
 ```
 
 `composer test` не входит в группы `pg` и `docker-rig`. Полный прогон стенда —
-`make test-up && make test-all`. Команды и запрет на коммит `vendor/` и `build/` —
+`make test-up && make test-prepare && make test-all`. Команды и запрет на коммит `vendor/` и `build/` —
 [CONTRIBUTING.md](CONTRIBUTING.md), устройство стенда — [docs/testing.md](docs/testing.md).
 Стенд не ходит в живой crawl и не вызывает платные API.

@@ -16,6 +16,43 @@ spec.loader.exec_module(rig)
 
 
 class RigGuardTest(unittest.TestCase):
+    def test_missing_installation_inputs_abort_before_any_suite_file(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(rig, 'ROOT', Path(directory)):
+            root = Path(directory)
+            other = root / 'packages/core/tests/Unit/ExampleTest.php'
+            package = root / 'tests/Installation/PackageInstallTest.php'
+            consumers = root / 'tests/Installation/StandaloneConsumerTest.php'
+            rig.check_installation_inputs([other])
+            with patch.object(sys, 'argv', ['test-rig.py', 'suite', '.']), \
+                 patch.object(rig, 'suite_files', return_value=[other, package, consumers]), \
+                 patch.object(rig, 'test') as test:
+                with self.assertRaisesRegex(ValueError, 'composer.phar.*minimal.*custom.*make test-prepare'):
+                    rig.dispatch()
+                test.assert_not_called()
+            (root / 'build/installation/cache/files').mkdir(parents=True)
+            (root / 'build/installation/composer.phar').touch()
+            rig.check_installation_inputs([package])
+            with self.assertRaisesRegex(ValueError, 'minimal.*custom'):
+                rig.check_installation_inputs([consumers])
+            for lane in ('minimal', 'custom'):
+                vendor = root / 'tests/Fixtures/Consumers' / lane / 'vendor'
+                vendor.mkdir(parents=True)
+                (vendor / 'autoload.php').touch()
+            rig.check_installation_inputs([package, consumers])
+
+    def test_rejects_invalid_install_destination_before_composer_lookup(self):
+        spec = importlib.util.spec_from_file_location('fixture', Path(__file__).with_name('install-fixture.py'))
+        fixture = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fixture)
+        with tempfile.TemporaryDirectory(prefix='pxm_install_') as existing, \
+             patch.object(fixture, 'composer') as composer, patch.object(fixture.subprocess, 'check_output') as execute:
+            for path in (existing, '/work'):
+                with patch.object(sys, 'argv', ['fixture', 'install', '--lane', 'core', '--destination', path]):
+                    with self.assertRaisesRegex(ValueError, 'install requires --lane'):
+                        fixture.main()
+            composer.assert_not_called()
+            execute.assert_not_called()
+
     def test_process_lock_blocks_collector_until_suite_releases_receipts(self):
         program = '''import importlib.util
 from pathlib import Path

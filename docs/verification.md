@@ -34,6 +34,7 @@ Installation suite проверяет четыре copied-install lanes (`core`,
 
 ```bash
 make test-up                       # build/setup, отдельно от qualification
+make test-prepare                  # установка зависимостей до отключения сети в тестах
 make test-env
 make test-file TEST_FILE=tests/Contract/PackageAcceptanceTest.php
 make quality

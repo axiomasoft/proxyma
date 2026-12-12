@@ -1,7 +1,9 @@
-.PHONY: test-up test-env test-file test-unit test-contract test-concurrency test-transport test-filament test-install quality test-all test-report
+.PHONY: test-up test-prepare test-env test-file test-unit test-contract test-concurrency test-transport test-filament test-install quality test-all test-report
 export TEST_FILE
 test-up:
 	python3 scripts/test-rig.py up
+test-prepare:
+	python3 scripts/install-fixture.py prepare
 test-env:
 	python3 scripts/test-rig.py env
 test-file:

@@ -2,7 +2,10 @@
 
 Зависимости устанавливаются отдельно командой `php8.4 /usr/local/bin/composer install`.
 `make test-up` собирает runtime и запускает проект Compose `proxyma_test`.
-Проверки работают только внутри закрытой сети fixture, без портов PostgreSQL на хосте.
+Перед `make test-install` или `make test-all` выполните `make test-prepare` с Composer 2.11.2 PHAR в PATH.
+Эта команда загружает зависимости четырёх вариантов установки и двух тестовых приложений
+в отдельном контейнере с сетью. Подготовку повторяют после изменения lock-файлов.
+Сами проверки работают внутри закрытой сети fixture, без портов PostgreSQL на хосте.
 `make test-env` проверяет сеть, том, идентичность базы и доступность fixture до тестов.
 `make test-file TEST_FILE=tests/Installation/RigIsolationTest.php` запускает один файл;
 `make test-all` запускает все файлы, `make test-report` собирает JUnit и SHA HEAD в build.

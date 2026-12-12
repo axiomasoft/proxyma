@@ -98,6 +98,23 @@ def suite_files(name):
     return sorted(path for root in roots if root.is_dir() for path in root.rglob('*Test.php') if owned_source(path))
 
 
+def check_installation_inputs(files):
+    installation = ROOT / 'tests/Installation'
+    missing = []
+    if installation / 'PackageInstallTest.php' in files:
+        build = ROOT / 'build/installation'
+        if not (build / 'composer.phar').is_file():
+            missing.append('composer.phar')
+        if not (build / 'cache/files').is_dir():
+            missing.append('Composer download cache')
+    if installation / 'StandaloneConsumerTest.php' in files:
+        for consumer in ('minimal', 'custom'):
+            if not (ROOT / 'tests/Fixtures/Consumers' / consumer / 'vendor/autoload.php').is_file():
+                missing.append(f'{consumer}/vendor/autoload.php')
+    if missing:
+        raise ValueError(f"missing installation fixtures: {', '.join(missing)}. Run make test-prepare after make test-up")
+
+
 def runtime_identity():
     php = json.loads(compose('exec', '-T', 'runner', 'php', '-r',
         'echo json_encode(["php"=>PHP_VERSION,"memory_limit"=>ini_get("memory_limit"),"curl"=>curl_version()["version"],"ssl"=>curl_version()["ssl_version"],"extensions"=>get_loaded_extensions()]);', capture=True).stdout)
@@ -114,6 +131,7 @@ def test(path):
     target = (ROOT / path).resolve()
     if not target.is_file() or not any(target.is_relative_to(root) for root in test_roots()) or target.suffix != '.php' or not owned_source(target):
         raise ValueError('test-file requires an existing repository test PHP file')
+    check_installation_inputs([target])
     preflight()
     fingerprint = source_fingerprint()
     head = run(['git', 'rev-parse', 'HEAD'], capture=True).stdout.strip()
@@ -172,6 +190,7 @@ def dispatch():
         files = suite_files(sys.argv[2])
         if not files:
             raise ValueError('suite contains zero test files')
+        check_installation_inputs(files)
         for path in files:
             test(str(path.relative_to(ROOT)))
     elif cmd == 'report':
