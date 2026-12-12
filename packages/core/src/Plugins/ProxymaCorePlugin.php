@@ -49,6 +49,7 @@ use Proxyma\Contracts\Catalog\CatalogCommands;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Catalog\RouteAccessChecks;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
+use Proxyma\Contracts\Execution\AttemptProofQueries;
 use Proxyma\Contracts\Execution\Completion;
 use Proxyma\Contracts\Execution\DestinationResolver;
 use Proxyma\Contracts\Execution\LockedCompletionReducer;
@@ -72,6 +73,7 @@ use Proxyma\Errors\ProxymaProblemDefinitions;
 use Proxyma\Infrastructure\Admission\DatabaseOwnerAuthority;
 use Proxyma\Infrastructure\Database\CandidateSnapshotQuery;
 use Proxyma\Infrastructure\Database\CompletionObservationReducer;
+use Proxyma\Infrastructure\Database\DatabaseAttemptProofQueries;
 use Proxyma\Infrastructure\Database\DatabaseCatalogQueries;
 use Proxyma\Infrastructure\Database\DatabaseDiagnosticsQueries;
 use Proxyma\Infrastructure\Database\PackageSchema;
@@ -100,7 +102,7 @@ final class ProxymaCorePlugin implements ExtensionPlugin, WithCapabilities, With
     {
         return new PluginManifest(
             id: 'axiomasoft.proxyma',
-            version: '1.0.0',
+            version: '1.1.0',
             resourceRoot: dirname(__DIR__, 2),
             databases: ['pgsql'],
         );
@@ -181,6 +183,7 @@ final class ProxymaCorePlugin implements ExtensionPlugin, WithCapabilities, With
             LockedCompletionReducer::class => Cardinality::RequiredSingle->value,
             DestinationResolver::class => Cardinality::RequiredSingle->value,
             OutboundClient::class => Cardinality::RequiredSingle->value,
+            AttemptProofQueries::class => Cardinality::RequiredSingle->value,
         ];
     }
 
@@ -209,6 +212,7 @@ final class ProxymaCorePlugin implements ExtensionPlugin, WithCapabilities, With
             LockedCompletionReducer::class => CompletionObservationReducer::class,
             DestinationResolver::class => DestinationPolicy::class,
             OutboundClient::class => OutboundExecutor::class,
+            AttemptProofQueries::class => DatabaseAttemptProofQueries::class,
         ];
     }
 

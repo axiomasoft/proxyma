@@ -34,6 +34,16 @@ final readonly class LazyDiagnosticsQueries implements DiagnosticsQueries
         return ($this->resolve)()->inspectRouteHealth($tenant, $routeId, $targetId);
     }
 
+    /**
+     * @param  list<Uuid>  $routeIds
+     * @return array<string, HealthSnapshot>
+     */
+    #[Override]
+    public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array
+    {
+        return ($this->resolve)()->inspectRoutesHealth($tenant, $routeIds);
+    }
+
     #[Override]
     public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot
     {

@@ -175,12 +175,10 @@ final class DefinitionRegistry
             $required = $extension->requiredCapabilities;
             sort($required, SORT_STRING);
             $schema = $extension->budgetSchema;
-            $keys = [];
             $grants = $schema->sharedTenants ?? [];
-            sort($keys, SORT_STRING);
             sort($grants, SORT_STRING);
             $data['extensions'][$id] = [$extension->kind->value, $implementation::class, $extension->version, $dependencies, $extension->priority, $extension->tier?->value, $required,
-                $schema === null ? null : [$schema->namespace, $schema->version, $keys, $grants]];
+                $schema === null ? null : [$schema->namespace, $schema->version, $grants]];
         }
         foreach (['panels', 'resolvers', 'extensions'] as $kind) {
             ksort($data[$kind], SORT_STRING);

@@ -143,7 +143,7 @@ class HealthPage extends OperationsPage
                 ->toggleable(isToggledHiddenByDefault: true),
             TextColumn::make('health_epoch')
                 ->label('Эпоха / ревизия')
-                ->formatStateUsing(static fn (mixed $state, array $record): string => 'e'.FilamentValue::str($state).' · r'.FilamentValue::str($record['state_version'] ?? 0))
+                ->formatStateUsing(static fn (mixed $state, array $record): string => 'e'.FilamentValue::str($state ?? 0).' · r'.FilamentValue::str($record['state_version'] ?? 0))
                 ->color('gray'),
             TextColumn::make('id')
                 ->label('ID области')

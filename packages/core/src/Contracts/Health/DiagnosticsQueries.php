@@ -18,5 +18,11 @@ interface DiagnosticsQueries
 
     public function inspectRouteHealth(TenantKey $tenant, Uuid $routeId, ?Uuid $targetId = null): ?HealthSnapshot;
 
+    /**
+     * @param  list<Uuid>  $routeIds
+     * @return array<string, HealthSnapshot>
+     */
+    public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array;
+
     public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot;
 }

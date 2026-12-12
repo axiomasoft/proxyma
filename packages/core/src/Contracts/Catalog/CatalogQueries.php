@@ -8,6 +8,7 @@ use Packman\Attributes\Spi;
 use Packman\Attributes\SpiKind;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\Route;
+use Proxyma\Domain\Catalog\RouteKind;
 use Proxyma\Domain\Catalog\RouteProfile;
 use Proxyma\Domain\Catalog\Target;
 use Proxyma\Domain\Execution\Uuid;
@@ -28,4 +29,38 @@ interface CatalogQueries
      * @return list<Route>
      */
     public function routesForProfile(TenantKey $tenant, Uuid $profileId): array;
+
+    public function findProfileByKey(TenantKey $tenant, string $profileKey): ?RouteProfile;
+
+    /**
+     * @return list<RouteProfile>
+     */
+    public function profilesForRoute(TenantKey $tenant, Uuid $routeId): array;
+
+    /**
+     * @return list<Route>
+     */
+    public function routesForEndpoint(TenantKey $tenant, Uuid $endpointId): array;
+
+    /**
+     * @param  list<Uuid>  $endpointIds
+     * @return array<string, list<Route>>
+     */
+    public function routesForEndpoints(TenantKey $tenant, array $endpointIds): array;
+
+    /**
+     * @return list<RouteProfile>
+     */
+    public function listActiveProfiles(TenantKey $tenant): array;
+
+    /**
+     * @return list<Route>
+     */
+    public function listActiveRoutes(TenantKey $tenant, ?RouteKind $kind = null): array;
+
+    /**
+     * @param  list<Uuid>  $endpointIds
+     * @return array<string, Endpoint>
+     */
+    public function findEndpointsByIds(TenantKey $tenant, array $endpointIds): array;
 }

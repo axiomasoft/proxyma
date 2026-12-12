@@ -83,13 +83,13 @@ class Endpoints extends CatalogPage
             TextColumn::make('has_credentials')
                 ->label('Авторизация')
                 ->badge()
-                ->formatStateUsing(static fn (mixed $state, array $record): string => FilamentValue::bool($state)
+                ->formatStateUsing(static fn (mixed $state, array $record): string => FilamentValue::bool($state ?? false)
                     ? 'Задана · v'.FilamentValue::str($record['credential_version'] ?? 1)
                     : 'Без пароля')
-                ->color(static fn (mixed $state): string => FilamentValue::bool($state) ? 'success' : 'gray'),
+                ->color(static fn (mixed $state): string => FilamentValue::bool($state ?? false) ? 'success' : 'gray'),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state))
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state ?? 0))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];
@@ -123,13 +123,14 @@ class Endpoints extends CatalogPage
                 })
                 ->action(function (array $record, array $data): void {
                     try {
+                        $id = FilamentValue::str($record['id'] ?? null);
                         $retired = app(SaveCatalog::class)->retireEndpoint(
-                            FilamentValue::str($record['id'] ?? null),
+                            $id,
                             FilamentValue::int($record['revision'] ?? null),
                             FilamentValue::str($data['reason'] ?? null),
                         );
                         $this->catalogExtension()->afterRetire('endpoint', $retired);
-                        if ($this->recordId === FilamentValue::str($record['id'] ?? null)) {
+                        if ($this->recordId === $id) {
                             $this->newRecord();
                         }
                         $this->resetTable();

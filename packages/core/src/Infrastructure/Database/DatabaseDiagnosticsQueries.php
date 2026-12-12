@@ -19,6 +19,8 @@ use Proxyma\Internal\Database\RowValues;
 #[Api(since: '1.0')]
 final readonly class DatabaseDiagnosticsQueries implements DiagnosticsQueries
 {
+    private const string COLLECTION_SENTINEL = '00000000-0000-0000-0000-000000000001';
+
     public function __construct(private ConnectionScope $scope, private CatalogAccess $access) {}
 
     public function verifySchemaCapabilities(): SchemaDiagnosticReport
@@ -68,6 +70,36 @@ final readonly class DatabaseDiagnosticsQueries implements DiagnosticsQueries
             ['route_id' => $routeId->value] + ($targetId === null ? [] : ['target_id' => $targetId->value]));
     }
 
+    /**
+     * @param  list<Uuid>  $routeIds
+     * @return array<string, HealthSnapshot>
+     */
+    public function inspectRoutesHealth(TenantKey $tenant, array $routeIds): array
+    {
+        $ids = array_values(array_unique(array_map(static fn (Uuid $id): string => $id->value, $routeIds)));
+        if ($ids === []) {
+            $this->access->authorize($tenant, 'catalog.route.read', new Uuid(self::COLLECTION_SENTINEL));
+
+            return [];
+        }
+
+        foreach ($ids as $id) {
+            $this->access->authorize($tenant, 'catalog.route.read', new Uuid($id));
+        }
+
+        $rows = PackageSchema::query($this->scope->connection, 'route_health')
+            ->where('tenant_key', $tenant->value)
+            ->whereIn('route_id', $ids)
+            ->get();
+
+        $snapshots = [];
+        foreach ($rows as $row) {
+            $snapshots[RowValues::colStr($row, 'route_id')] = $this->mapHealthSnapshot($row);
+        }
+
+        return $snapshots;
+    }
+
     public function inspectTargetHealth(TenantKey $tenant, Uuid $targetId): ?HealthSnapshot
     {
         $this->access->authorize($tenant, 'catalog.target.read', $targetId);
@@ -80,9 +112,12 @@ final readonly class DatabaseDiagnosticsQueries implements DiagnosticsQueries
     {
         $this->scope->assertOutsideTransaction();
         $row = PackageSchema::query($this->scope->connection, $table)->where('tenant_key', $tenant->value)->where($where)->first();
-        if ($row === null) {
-            return null;
-        }
+
+        return $row === null ? null : $this->mapHealthSnapshot($row);
+    }
+
+    private function mapHealthSnapshot(object $row): HealthSnapshot
+    {
         $date = static fn (?string $value): ?DateTimeImmutable => $value === null ? null : new DateTimeImmutable($value);
         $probeToken = RowValues::colNullableStr($row, 'probe_token');
         $availability = RowValues::colNullableStr($row, 'availability');

@@ -61,10 +61,10 @@ class RouteProfiles extends CatalogPage
             TextColumn::make('member_count')
                 ->label('Маршрутов в профиле')
                 ->badge()
-                ->formatStateUsing(static fn (mixed $state): string => FilamentValue::int($state) === 0
+                ->formatStateUsing(static fn (mixed $state): string => FilamentValue::int($state ?? 0) === 0
                     ? '0 · отправка запрещена'
-                    : FilamentValue::str($state))
-                ->color(static fn (mixed $state): string => FilamentValue::int($state) === 0 ? 'danger' : 'success'),
+                    : FilamentValue::str($state ?? 0))
+                ->color(static fn (mixed $state): string => FilamentValue::int($state ?? 0) === 0 ? 'danger' : 'success'),
             TextColumn::make('strategy_key')
                 ->label('Стратегия выбора')
                 ->badge()
@@ -72,7 +72,7 @@ class RouteProfiles extends CatalogPage
                 ->formatStateUsing(static fn (?string $state): string => self::strategyLabel($state ?? '')),
             TextColumn::make('revision')
                 ->label('Ревизия')
-                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state))
+                ->formatStateUsing(static fn (mixed $state): string => 'r'.FilamentValue::str($state ?? 0))
                 ->color('gray')
                 ->toggleable(isToggledHiddenByDefault: true),
         ];
