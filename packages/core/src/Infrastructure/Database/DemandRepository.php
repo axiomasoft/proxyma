@@ -197,7 +197,7 @@ final readonly class DemandRepository
                     COALESCE((SELECT min(p.expires_at) FROM {$t['reservations']} r JOIN {$t['permits']} p ON p.id = r.permit_id
                         WHERE r.budget_id = b.id AND r.state IN ('reserved','spent') AND p.state IN ('reserved','authorized','unknown_after_authorization')),
                         clock_timestamp())) ELSE clock_timestamp() END,
-                COALESCE((SELECT max(q.ends_at) FROM {$t['quota_windows']} q WHERE q.budget_id = b.id
+                COALESCE((SELECT max(q.ends_at) FROM {$t['quota_windows']} q WHERE q.tenant_key = b.tenant_key AND q.budget_id = b.id
                     AND q.starts_at <= clock_timestamp() AND q.ends_at > clock_timestamp() AND q.reserved + q.spent >= q.quota_limit), clock_timestamp())
                 )) * 1000000)::bigint AS ready_us FROM {$t['budgets']} b WHERE b.id = ?", [$retryMs, $budgetId]));
             $result[$budgetId] = DatabaseClock::instant(RowValues::colInt($value, 'ready_us'));

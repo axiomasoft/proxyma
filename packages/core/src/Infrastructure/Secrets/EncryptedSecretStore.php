@@ -50,26 +50,64 @@ final readonly class EncryptedSecretStore implements SecretResolver
     public function resolve(CredentialRef $credential, TenantKey $tenant): ?ResolvedSecret
     {
         $this->scope->assertOutsideTransaction();
-        // Проверяем trusted tenant до lookup, permission конкретного endpoint — до decrypt.
-        if (! $this->tenants->resolve()->tenant->equals($tenant)) {
-            throw new AuthorizationDenied;
-        }
+        // Проверяем trusted tenant до lookup, permission конкретного endpoint/route — до decrypt.
+        $trusted = $this->tenants->resolve();
+        $isOwner = $trusted->tenant->equals($tenant);
         try {
             $t = PackageSchema::tables($this->scope->connection);
-            $row = $this->scope->connection->table($t['encrypted_secrets'].' as s')
+            $query = $this->scope->connection->table($t['encrypted_secrets'].' as s')
                 ->join($t['endpoints'].' as e', function (JoinClause $join): void {
                     $join->on('e.tenant_key', '=', 's.tenant_key')->on('e.id', '=', 's.endpoint_id')
                         ->on('e.credential_ref', '=', 's.reference')->on('e.credential_version', '=', 's.version');
                 })->where('s.tenant_key', $tenant->value)->where('s.reference', $credential->reference)
-                ->where('s.version', $credential->version)->whereNull('e.retired_at')
-                ->select(['s.ciphertext', 's.endpoint_id'])->first();
+                ->where('s.version', $credential->version)->whereNull('e.retired_at');
+            if ($isOwner) {
+                $row = $query->select(['s.ciphertext', 's.endpoint_id'])->first();
+                $grantedRows = [];
+            } else {
+                $grantedRows = $query
+                    ->join($t['routes'].' as r', static function (JoinClause $join): void {
+                        $join->on('r.tenant_key', '=', 's.tenant_key')->on('r.endpoint_id', '=', 's.endpoint_id');
+                    })
+                    ->join($t['shared_route_grants'].' as g', static function (JoinClause $join): void {
+                        $join->on('g.tenant_key', '=', 'r.tenant_key')->on('g.route_id', '=', 'r.id');
+                    })
+                    ->where('r.enabled', true)
+                    ->whereNull('r.retired_at')
+                    ->where('g.tenant_key', $tenant->value)
+                    ->where('g.consumer_tenant_key', $trusted->tenant->value)
+                    ->whereNull('g.retired_at')
+                    ->orderBy('r.id')
+                    ->select(['s.ciphertext', 's.endpoint_id', 'r.id as granted_route_id'])
+                    ->get()
+                    ->all();
+                $row = null;
+            }
         } catch (Throwable) {
             throw new SecretStorageFailure;
         }
-        if ($row === null) {
-            return null;
+        if ($isOwner) {
+            if ($row === null) {
+                return null;
+            }
+            $this->access->authorize($tenant, 'catalog.credential.resolve', new Uuid(RowValues::colStr($row, 'endpoint_id')));
+        } else {
+            if ($grantedRows === []) {
+                throw new AuthorizationDenied;
+            }
+            foreach ($grantedRows as $candidate) {
+                try {
+                    $this->access->authorize($trusted->tenant, 'catalog.route.select', new Uuid(RowValues::colStr($candidate, 'granted_route_id')));
+                    $row = $candidate;
+                    break;
+                } catch (AuthorizationDenied) {
+                    continue;
+                }
+            }
+            if ($row === null) {
+                throw new AuthorizationDenied;
+            }
         }
-        $this->access->authorize($tenant, 'catalog.credential.resolve', new Uuid(RowValues::colStr($row, 'endpoint_id')));
         try {
             $decrypted = $this->encrypter->decrypt(RowValues::colStr($row, 'ciphertext'), false);
             if (! is_string($decrypted)) {

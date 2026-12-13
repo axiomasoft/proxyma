@@ -214,31 +214,44 @@ final readonly class ReconcileRepository
             || RowValues::colNullableStr($root, 'revoked_at') !== null
             || new DateTimeImmutable(RowValues::colStr($root, 'deadline')) <= $now;
         $changed = 0;
+        $activePermitDemandIds = [];
         foreach ($state['permits'] as $permit) {
             $permitId = RowValues::colStr($permit, 'id');
+            $demandId = RowValues::colStr($permit, 'demand_id');
             $status = PermitState::from(RowValues::colStr($permit, 'state'));
-            if ($status === PermitState::UnknownAfterAuthorization || ($status === PermitState::Reserved && $dead) || new DateTimeImmutable(RowValues::colStr($permit, 'expires_at')) <= $now) {
+            $permitExpired = new DateTimeImmutable(RowValues::colStr($permit, 'expires_at')) <= $now;
+            if ($status === PermitState::UnknownAfterAuthorization || ($status === PermitState::Reserved && $dead) || $permitExpired) {
                 if ($status === PermitState::Reserved) {
                     $status->transitionTo(PermitState::ExpiredBeforeSend);
                     $db->table($t['permits'])->where('id', $permitId)->where('state', 'reserved')->update(['state' => 'expired_before_send']);
-                    $db->table($t['demands'])->where('id', RowValues::colStr($permit, 'demand_id'))->update(['state' => 'expired']);
+                    $db->table($t['demands'])->where('id', $demandId)->whereIn('state', ['active', 'admitted'])->update(['state' => 'expired']);
                     $changed++;
                 } elseif ($status === PermitState::Authorized) {
                     $status->transitionTo(PermitState::UnknownAfterAuthorization);
                     $db->table($t['permits'])->where('id', $permitId)->where('state', 'authorized')->update(['state' => 'unknown_after_authorization']);
                     $db->table($t['attempts'])->where('permit_id', $permitId)->whereNull('receipt_key')->update(['status' => 'unknown_after_authorization']);
+                    $db->table($t['demands'])->where('id', $demandId)->where('state', 'admitted')->update(['state' => 'expired']);
                     $changed++;
                 }
                 if (RowValues::colNullableStr($permit, 'lease_released_at') === null) {
                     $this->release($permit, $state);
                     $changed++;
                 }
+            } elseif ($status === PermitState::Reserved || $status === PermitState::Authorized) {
+                $activePermitDemandIds[$demandId] = true;
             }
         }
         foreach ($state['demands'] as $demand) {
-            if (RowValues::colStr($demand, 'state') === 'active'
-                && ($dead || min(new DateTimeImmutable(RowValues::colStr($demand, 'deadline')), new DateTimeImmutable(RowValues::colStr($demand, 'expires_at'))) <= $now)) {
-                $changed += $db->table($t['demands'])->where('id', RowValues::colStr($demand, 'id'))->where('state', 'active')->update(['state' => 'expired']);
+            $demandId = RowValues::colStr($demand, 'id');
+            $demandState = RowValues::colStr($demand, 'state');
+            if ($demandState !== 'active' && ($demandState !== 'admitted' || isset($activePermitDemandIds[$demandId]))) {
+                continue;
+            }
+            $deadline = new DateTimeImmutable(RowValues::colStr($demand, 'deadline'));
+            $expiresAt = RowValues::colNullableStr($demand, 'expires_at');
+            $dueAt = $expiresAt === null ? $deadline : min($deadline, new DateTimeImmutable($expiresAt));
+            if ($dead || $dueAt <= $now) {
+                $changed += $db->table($t['demands'])->where('id', $demandId)->where('state', $demandState)->update(['state' => 'expired']);
             }
         }
 

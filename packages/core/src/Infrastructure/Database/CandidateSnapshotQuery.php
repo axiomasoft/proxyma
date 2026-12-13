@@ -205,12 +205,12 @@ final readonly class CandidateSnapshotQuery implements CandidateSnapshots
                 ->select(['b.*'])->selectRaw('extract(epoch from b.tat) as tat_epoch, extract(epoch from b.send_tat) as send_tat_epoch')
                 ->selectSub(static function (Builder $q) use ($quota): void {
                     $q->from($quota.' as q')->selectRaw('q.reserved + q.spent')
-                        ->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
+                        ->whereColumn('q.tenant_key', 'b.tenant_key')->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
                         ->where('q.window_kind', 'hour')->whereRaw('q.starts_at <= clock_timestamp()')->whereRaw('q.ends_at > clock_timestamp()');
                 }, 'hour_used')
                 ->selectSub(static function (Builder $q) use ($quota): void {
                     $q->from($quota.' as q')->selectRaw('q.reserved + q.spent')
-                        ->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
+                        ->whereColumn('q.tenant_key', 'b.tenant_key')->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
                         ->where('q.window_kind', 'day')->whereRaw('q.starts_at <= clock_timestamp()')->whereRaw('q.ends_at > clock_timestamp()');
                 }, 'day_used')
                 ->selectSub(static function (Builder $q) use ($quota): void {

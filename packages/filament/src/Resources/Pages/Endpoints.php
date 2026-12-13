@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Proxyma\Filament\Resources\Pages;
 
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -13,16 +14,21 @@ use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Illuminate\Validation\ValidationException;
+use InvalidArgumentException;
 use LogicException;
 use Override;
 use Packman\Attributes\Api;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Catalog\CatalogConflict;
+use Proxyma\Application\Catalog\CatalogInvalidMutation;
 use Proxyma\Application\Catalog\CatalogNotFound;
+use Proxyma\Application\Catalog\CatalogStorageFailure;
+use Proxyma\Domain\Catalog\CanonicalOrigin;
 use Proxyma\Domain\Catalog\Endpoint;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Filament\Actions\SaveCatalog;
 use Proxyma\Filament\Internal\FilamentValue;
+use Throwable;
 
 /** @property-read Schema $credentials */
 #[Api(since: '1.0')]
@@ -129,25 +135,56 @@ class Endpoints extends CatalogPage
                             FilamentValue::int($record['revision'] ?? null),
                             FilamentValue::str($data['reason'] ?? null),
                         );
-                        $this->catalogExtension()->afterRetire('endpoint', $retired);
-                        if ($this->recordId === $id) {
-                            $this->newRecord();
-                        }
-                        $this->resetTable();
-                        Notification::make()
-                            ->title(__('proxyma-filament::proxyma.common.retired'))
-                            ->success()
-                            ->send();
                     } catch (CatalogConflict) {
                         Notification::make()
                             ->title(__('proxyma-filament::proxyma.common.conflict'))
                             ->danger()
                             ->send();
+
+                        return;
+                    } catch (CatalogInvalidMutation|InvalidArgumentException) {
+                        Notification::make()
+                            ->title(__('proxyma-filament::proxyma.common.invalid_input'))
+                            ->danger()
+                            ->send();
+
+                        return;
+                    } catch (CatalogStorageFailure) {
+                        Notification::make()
+                            ->title(__('proxyma-filament::proxyma.common.storage_failure'))
+                            ->danger()
+                            ->send();
+
+                        return;
                     } catch (CatalogNotFound) {
                         abort(404);
                     } catch (AuthorizationDenied) {
                         abort(403);
                     }
+
+                    if ($this->recordId === $id) {
+                        $this->newRecord();
+                    }
+                    $this->resetTable();
+
+                    try {
+                        $this->catalogExtension()->afterRetire('endpoint', $retired);
+                    } catch (ValidationException $exception) {
+                        throw $exception;
+                    } catch (Throwable $exception) {
+                        report($exception);
+                        Notification::make()
+                            ->title(__('proxyma-filament::proxyma.common.retired_extension_failed'))
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->title(__('proxyma-filament::proxyma.common.retired'))
+                        ->success()
+                        ->send();
                 }),
         ];
     }
@@ -156,6 +193,9 @@ class Endpoints extends CatalogPage
     {
         $protocolOptions = [];
         foreach (ProxyProtocol::cases() as $case) {
+            if ($case === ProxyProtocol::Socks5h) {
+                continue;
+            }
             $protocolOptions[$case->value] = strtoupper($case->value);
         }
 
@@ -164,6 +204,7 @@ class Endpoints extends CatalogPage
                 Select::make('protocol')
                     ->label('Протокол')
                     ->options($protocolOptions)
+                    ->in(array_keys($protocolOptions))
                     ->required()
                     ->helperText('Схема подключения к прокси-серверу.'),
                 TextInput::make('host')
@@ -171,6 +212,18 @@ class Endpoints extends CatalogPage
                     ->placeholder('proxy.example.com или 192.0.2.10')
                     ->required()
                     ->maxLength(253)
+                    ->rule(static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
+                        if (! is_string($value) || preg_match('/[\x00-\x20\x7f\/@]/', $value) === 1 || str_contains($value, '://')) {
+                            $fail('Укажите корректное доменное имя или IP-адрес без схемы, пути и учётных данных.');
+
+                            return;
+                        }
+                        try {
+                            CanonicalOrigin::normalizeHost($value);
+                        } catch (InvalidArgumentException) {
+                            $fail('Укажите корректное доменное имя или IP-адрес без схемы, пути и учётных данных.');
+                        }
+                    })
                     ->helperText('Доменное имя или IP-адрес сервера.'),
                 TextInput::make('port')
                     ->label('Порт')
@@ -247,6 +300,10 @@ class Endpoints extends CatalogPage
                 ->send();
         } catch (CatalogConflict) {
             throw ValidationException::withMessages(['credentialData' => __('proxyma-filament::proxyma.common.conflict')]);
+        } catch (CatalogInvalidMutation|InvalidArgumentException) {
+            throw ValidationException::withMessages(['credentialData' => __('proxyma-filament::proxyma.common.invalid_input')]);
+        } catch (CatalogStorageFailure) {
+            throw ValidationException::withMessages(['credentialData' => __('proxyma-filament::proxyma.common.storage_failure')]);
         } catch (CatalogNotFound) {
             abort(404);
         } catch (AuthorizationDenied) {

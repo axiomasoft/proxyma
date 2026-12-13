@@ -102,8 +102,12 @@ return [
         'reason_placeholder' => 'Briefly explain why this change is being made (recorded in audit)',
         'conflict' => 'Data was modified by another operator. Reload the record.',
         'command_conflict' => 'Command rejected: state, scope, or revision changed. Reload the data.',
+        'invalid_input' => 'Invalid record parameters. Check the submitted fields.',
+        'storage_failure' => 'Failed to persist changes. Please try again later.',
         'saved' => 'Changes saved',
+        'saved_extension_failed' => 'Changes saved, but syncing extension data failed.',
         'retired' => 'Record retired',
+        'retired_extension_failed' => 'Record retired, but syncing extension data failed.',
         'rotated' => 'Credentials rotated',
     ],
 

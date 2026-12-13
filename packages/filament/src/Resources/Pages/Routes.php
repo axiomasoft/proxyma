@@ -116,6 +116,7 @@ class Routes extends CatalogPage
                     ->placeholder('например: pool:provider-a')
                     ->required()
                     ->regex('/^[a-z0-9][a-z0-9_.:-]{0,127}$/D')
+                    ->different('route_key')
                     ->helperText('Идентификатор внешнего IP/NAT-пула, чтобы лимиты корректно учитывали общий выход.'),
             ]),
             Grid::make(['default' => 1, 'md' => 2])->schema([
@@ -123,6 +124,7 @@ class Routes extends CatalogPage
                     ->label('Группа независимости (опционально)')
                     ->nullable()
                     ->regex('/^[a-z0-9][a-z0-9_.:-]{0,127}$/D')
+                    ->different('egress_key')
                     ->helperText('Позволяет различать независимых провайдеров при оценке массовых сбоев.'),
                 Grid::make(1)->schema([
                     Toggle::make('enabled')

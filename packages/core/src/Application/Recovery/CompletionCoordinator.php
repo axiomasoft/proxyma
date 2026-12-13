@@ -160,6 +160,7 @@ final readonly class CompletionCoordinator implements Completion
                         $db->table($t['permits'])->where('id', $permitId)->update(['state' => 'unknown_after_authorization']);
                         $db->table($t['attempts'])->where('id', $attemptId)->update(['status' => 'unknown_after_authorization', 'result_summary' => json_encode($summary, JSON_THROW_ON_ERROR)]);
                     }
+                    $db->table($t['demands'])->where('id', RowValues::colStr($permit, 'demand_id'))->where('state', 'admitted')->update(['state' => 'expired']);
                     $this->repository->release($permit, $state);
                     $this->observe($tenant, $attemptId, Uuid::random(), $summary, $snapshot, $state['epochs'], 'transport_failure', $tx);
 

@@ -58,8 +58,19 @@ final readonly class Reconciler
                                     });
                                 });
                             });
-                    })->orWhereExists(static function (Builder $q) use ($demandsTable): void {
-                        $q->selectRaw('1')->from($demandsTable)->whereColumn('d.operation_id', 'o.id')->where('d.state', 'active')
+                    })->orWhereExists(static function (Builder $q) use ($demandsTable, $permitsTable): void {
+                        $q->selectRaw('1')->from($demandsTable)->whereColumn('d.operation_id', 'o.id')
+                            ->where(static function (Builder $state) use ($permitsTable): void {
+                                $state->where('d.state', 'active')->orWhere(static function (Builder $admitted) use ($permitsTable): void {
+                                    $admitted->where('d.state', 'admitted')->whereNotExists(static function (Builder $p) use ($permitsTable): void {
+                                        $p->selectRaw('1')->from($permitsTable)
+                                            ->whereColumn('p.tenant_key', 'd.tenant_key')
+                                            ->whereColumn('p.demand_id', 'd.id')
+                                            ->whereIn('p.state', ['reserved', 'authorized'])
+                                            ->whereRaw('p.expires_at > clock_timestamp()');
+                                    });
+                                });
+                            })
                             ->where(static function (Builder $d): void {
                                 $d->whereRaw('least(d.deadline, d.expires_at, o.deadline) <= clock_timestamp()')
                                     ->orWhere('o.status', '<>', 'active')->orWhereNotNull('o.revoked_at');

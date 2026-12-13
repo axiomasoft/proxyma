@@ -162,27 +162,73 @@ final readonly class BudgetRepository
         foreach ($lockedBudgets as $lockedBudget) {
             $byId[RowValues::colStr($lockedBudget, 'id')] = $lockedBudget;
         }
+        $candidates = [];
         foreach ($references as $reference) {
             if (! in_array(RowValues::colStr($reference, 'state'), ['reserved', 'spent'], true)) {
                 continue;
             }
-            $budget = $byId[RowValues::colStr($reference, 'budget_id')] ?? throw new AdmissionRejected('reservation_budget_missing');
-            if (RowValues::colInt($budget, 'inflight') < 1) {
+            $budgetId = RowValues::colStr($reference, 'budget_id');
+            if (! isset($byId[$budgetId])) {
+                throw new AdmissionRejected('reservation_budget_missing');
+            }
+            $candidates[RowValues::colStr($reference, 'id')] = $reference;
+        }
+        if ($candidates === []) {
+            return;
+        }
+        $activeIds = RowValues::strList(
+            PackageSchema::query($this->scope->connection, 'reservations')
+                ->whereIn('id', array_keys($candidates))
+                ->whereIn('state', ['reserved', 'spent'])
+                ->pluck('id')
+                ->all(),
+        );
+        if ($activeIds === []) {
+            return;
+        }
+        $needed = [];
+        foreach ($activeIds as $referenceId) {
+            $budgetId = RowValues::colStr($candidates[$referenceId], 'budget_id');
+            $needed[$budgetId] = ($needed[$budgetId] ?? 0) + 1;
+        }
+        $liveBudgets = [];
+        foreach (PackageSchema::query($this->scope->connection, 'budgets')
+            ->whereIn('id', array_keys($needed))
+            ->get(['id', 'tenant_key', 'inflight']) as $row) {
+            $liveBudgets[RowValues::colStr($row, 'id')] = [
+                'tenant_key' => RowValues::colStr($row, 'tenant_key'),
+                'inflight' => RowValues::colInt($row, 'inflight'),
+            ];
+        }
+        foreach ($needed as $budgetId => $count) {
+            $budget = $byId[$budgetId];
+            $live = $liveBudgets[$budgetId] ?? null;
+            if ($live === null || $live['tenant_key'] !== RowValues::colStr($budget, 'tenant_key') || $live['inflight'] < $count) {
                 throw new AdmissionRejected('reservation_accounting_conflict');
             }
         }
-        foreach ($references as $reference) {
-            if (! in_array(RowValues::colStr($reference, 'state'), ['reserved', 'spent'], true)) {
+        $releasedPerBudget = [];
+        foreach ($activeIds as $referenceId) {
+            $updated = PackageSchema::query($this->scope->connection, 'reservations')
+                ->where('id', $referenceId)
+                ->whereIn('state', ['reserved', 'spent'])
+                ->update(['state' => 'released']);
+            if ($updated === 0) {
                 continue;
             }
-            $budget = $byId[RowValues::colStr($reference, 'budget_id')];
-            PackageSchema::query($this->scope->connection, 'budgets')
+            $budgetId = RowValues::colStr($candidates[$referenceId], 'budget_id');
+            $releasedPerBudget[$budgetId] = ($releasedPerBudget[$budgetId] ?? 0) + $updated;
+        }
+        foreach ($releasedPerBudget as $budgetId => $count) {
+            $budget = $byId[$budgetId];
+            $affected = PackageSchema::query($this->scope->connection, 'budgets')
                 ->where('tenant_key', RowValues::colStr($budget, 'tenant_key'))
-                ->where('id', RowValues::colStr($budget, 'id'))
-                ->decrement('inflight');
-            PackageSchema::query($this->scope->connection, 'reservations')
-                ->where('id', RowValues::colStr($reference, 'id'))
-                ->update(['state' => 'released']);
+                ->where('id', $budgetId)
+                ->where('inflight', '>=', $count)
+                ->decrement('inflight', $count);
+            if ($affected !== 1) {
+                throw new AdmissionRejected('reservation_accounting_conflict');
+            }
         }
     }
 }
