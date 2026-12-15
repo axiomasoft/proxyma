@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PACKMAN_REF: a5a5442898cabb2d22e9f6a47a83caa798e3e5a3
+  PACKMAN_REF: 909b7472e57af20eb65e85bbc7434a2c912655bb
   COMPOSER_CACHE_DIR: /tmp/composer-cache
 
 jobs:
@@ -128,7 +128,7 @@ jobs:
   # line coverage and per-path floors (tests/coverage-floors.json). The rig below stays the
   # qualification run with the private fixture network; this job is the fast, measured one.
   tests:
-    name: Tests and coverage (PHP 8.4, PostgreSQL 17)
+    name: Tests and coverage (PHP 8.5, PostgreSQL 17)
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30

@@ -3,8 +3,8 @@ description: Check out Packman, set up Node.js LTS and PHP, and install locked d
 
 inputs:
   php-version:
-    description: PHP version for setup-php (the qualification runtime is 8.4).
-    default: "8.4"
+    description: PHP version for setup-php (the qualification runtime is 8.5).
+    default: "8.5"
   coverage:
     description: Coverage driver for setup-php (none or pcov).
     default: none

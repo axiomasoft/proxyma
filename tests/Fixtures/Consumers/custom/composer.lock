@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "0fa3f2ae70dfb83704234065ace62abc",
+    "content-hash": "bc70dba5a6e490b057d321e8eb2d7bc9",
     "packages": [
         {
             "name": "axiomasoft/packman",
@@ -12,10 +12,10 @@
             "dist": {
                 "type": "path",
                 "url": "../../../../../packman/packages/core",
-                "reference": "1e45f89fab6ffc336f4584a4bfe7fc885c8014d0"
+                "reference": "0fbefb25ba3cff7110e9633444dc7d1f9eda3ac4"
             },
             "require": {
-                "php": "^8.4",
+                "php": ">=8.5 <8.7",
                 "psr/clock": "^1.0"
             },
             "suggest": {
@@ -100,7 +100,7 @@
             "dist": {
                 "type": "path",
                 "url": "../../../../../packman/packages/panels",
-                "reference": "7d5b2c774b5f4205eae9972270efa52919252f6c"
+                "reference": "a14e829dcf5c5d1bd37058f86f0c6063784d8f84"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -108,7 +108,7 @@
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/database": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4",
+                "php": ">=8.5 <8.7",
                 "psr/clock": "^1.0"
             },
             "suggest": {
@@ -166,7 +166,7 @@
             "dist": {
                 "type": "path",
                 "url": "../../../../../packman/packages/plugins",
-                "reference": "0bd17f3bfaed665f1563f00d734381c3326cdefc"
+                "reference": "9eceb6519591d646169257439c71522bba0e4182"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.1",
@@ -174,7 +174,7 @@
                 "illuminate/container": "^12.0|^13.0",
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4"
+                "php": ">=8.5 <8.7"
             },
             "conflict": {
                 "axiomasoft/packman-schema": "<0.1.1"
@@ -233,7 +233,7 @@
             "dist": {
                 "type": "path",
                 "url": "../../../../../packman/packages/schema",
-                "reference": "d556eabe39b619afaba1b13a91f9e75db3b8563c"
+                "reference": "3735c73faaeee4a19abc96e4ae20d32feb944128"
             },
             "require": {
                 "axiomasoft/packman": "^0.1",
@@ -241,7 +241,7 @@
                 "illuminate/contracts": "^12.0|^13.0",
                 "illuminate/database": "^12.0|^13.0",
                 "illuminate/support": "^12.0|^13.0",
-                "php": "^8.4",
+                "php": ">=8.5 <8.7",
                 "psr/clock": "^1.0"
             },
             "type": "library",
@@ -295,7 +295,7 @@
             "dist": {
                 "type": "path",
                 "url": "../../../../packages/core",
-                "reference": "d87640ab1b3e23957911e53c70fc839c79677d93"
+                "reference": "4a81db44b67498b9f2f130d00e55367a8f931829"
             },
             "require": {
                 "axiomasoft/packman": "^0.1.2",
@@ -313,7 +313,7 @@
                 "illuminate/encryption": "^13.0",
                 "illuminate/events": "^13.0",
                 "illuminate/support": "^13.0",
-                "php": ">=8.4 <8.7",
+                "php": ">=8.5 <8.7",
                 "psr/log": "^3.0",
                 "symfony/http-foundation": "^7.4 || ^8.0",
                 "symfony/process": "^7.4 || ^8.0"
@@ -2903,7 +2903,8 @@
                 "issues": "https://github.com/php-fig/clock/issues",
                 "source": "https://github.com/php-fig/clock/tree/1.0.0"
             },
-            "time": "2022-11-25T14:36:26+00:00"
+            "time": "2022-11-25T14:36:26+00:00",
+            "published-time": "2022-11-25T14:59:22+00:00"
         },
         {
             "name": "psr/container",
@@ -6288,11 +6289,11 @@
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {
-        "php": "^8.4"
+        "php": "^8.5"
     },
     "platform-dev": {},
     "platform-overrides": {
-        "php": "8.4.27"
+        "php": "8.5.0"
     },
-    "plugin-api-version": "2.6.0"
+    "plugin-api-version": "2.11.0"
 }

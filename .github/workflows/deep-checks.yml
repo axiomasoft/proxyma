@@ -35,7 +35,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PACKMAN_REF: a5a5442898cabb2d22e9f6a47a83caa798e3e5a3
+  PACKMAN_REF: 909b7472e57af20eb65e85bbc7434a2c912655bb
   COMPOSER_CACHE_DIR: /tmp/composer-cache
 
 jobs:

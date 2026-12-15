@@ -983,7 +983,7 @@ final class PxmWebhookVerifier
     private static function asn1Length(int $length): string
     {
         if ($length < 0x80) {
-            return chr($length);
+            return chr($length & 0x7F);
         }
         $bytes = '';
         $value = $length;
@@ -992,7 +992,7 @@ final class PxmWebhookVerifier
             $value >>= 8;
         }
 
-        return chr(0x80 | strlen($bytes)).$bytes;
+        return chr((0x80 | strlen($bytes)) & 0xFF).$bytes;
     }
 
     /**
