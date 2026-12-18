@@ -26,8 +26,10 @@ fixture; runner доверяет сертификату явно и провер
 
 1. `preflight` (быстрый вход): контракт CI (`scripts/ci-contract.py`: нет `schedule:`
    и ботов обновлений, actions закреплены SHA, checkout без credentials, есть
-   `permissions:` и `concurrency`), `zizmor` по `.github/`, `composer validate`,
-   `composer audit --locked`, Pint и unit-тесты Python-скриптов.
+   `permissions:` и `concurrency`), `actionlint` и `zizmor` по `.github/`, `composer validate`,
+   `composer audit --locked`, Pint, unit-тесты Python-скриптов и проверка бюджетов,
+   выбора прокси и состояния транзакций без БД и провайдеров
+   (`vendor/bin/pest --no-configuration --fail-on-empty-test-suite packages/core/tests/Unit/AdmissionContractsTest.php`).
 2. Параллельно после него:
    - `static` — PHPStan, Rector, `packman gate`, `php-api`, `error-codes`, `config-schema`;
    - `tests` — весь не-docker набор (unit + группа `pg`) против сервиса PostgreSQL 17

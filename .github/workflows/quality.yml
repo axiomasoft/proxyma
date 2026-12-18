@@ -48,6 +48,10 @@ jobs:
         working-directory: proxyma
         run: python3 -B scripts/ci-contract.py
 
+      - name: actionlint
+        working-directory: proxyma
+        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
       # Workflow security audit (template injection, credential persistence, impostor commits,
       # known-vulnerable actions). The action installs a hash-locked zizmor; any finding fails.
       - name: zizmor (workflow security)
@@ -74,6 +78,10 @@ jobs:
       - name: Composer audit
         working-directory: proxyma
         run: composer audit --locked --abandoned=report
+
+      - name: Admission contracts (no database or providers)
+        working-directory: proxyma
+        run: vendor/bin/pest --no-configuration --fail-on-empty-test-suite packages/core/tests/Unit/AdmissionContractsTest.php
 
       - name: Lint
         working-directory: proxyma

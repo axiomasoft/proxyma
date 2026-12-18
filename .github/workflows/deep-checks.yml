@@ -199,6 +199,7 @@ jobs:
       - name: Advisories and abandoned packages
         working-directory: proxyma
         run: |
+          set -o pipefail
           composer audit --locked --abandoned=report --format=plain | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Outdated direct dependencies (report)
