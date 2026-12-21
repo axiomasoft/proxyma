@@ -197,11 +197,15 @@ it('CLI batches отвергают 0/65 и reconcile resume не делает п
     for ($i = 0; $i < 3; $i++) {
         $this->quotaPrepared();
     }
-    foreach (['proxyma:reconcile', 'proxyma:prune', 'proxyma:metrics'] as $command) {
+    foreach (['proxyma:reconcile', 'proxyma:metrics'] as $command) {
         foreach ([0, 65, '1.5'] as $bad) {
             expect(operationsCall($this, $command, ['--limit' => $bad])[0])->toBe(2);
         }
     }
+    foreach ([0, 1001, '1.5'] as $bad) {
+        expect(operationsCall($this, 'proxyma:prune', ['--limit' => $bad])[0])->toBe(2);
+    }
+    expect(operationsCall($this, 'proxyma:prune', ['--limit' => 100])[0])->toBe(0);
     $this->moveSqlClock('2030-07-10T10:12:00Z');
     [$exit, $page] = operationsCall($this, 'proxyma:reconcile', ['--limit' => 1]);
     expect($exit)->toBe(0)->and($page['scanned'])->toBe(1)->and($page['cursor'])->not->toBeNull();

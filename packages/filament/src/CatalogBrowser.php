@@ -29,7 +29,8 @@ class CatalogBrowser
     public const CollectionId = '00000000-0000-4000-8000-000000000000';
 
     public function __construct(private Connection $db, private CatalogAccess $access,
-        private CatalogQueries $queries, private TenantContextResolver $tenants) {}
+        private CatalogQueries $queries, private TenantContextResolver $tenants,
+        private bool $recordReadAudit = true) {}
 
     public function authorize(string $kind): void
     {
@@ -152,8 +153,8 @@ class CatalogBrowser
                 }
             }
 
-            if ($auditEvents !== []) {
-                new CatalogAudit($this->db)->readBatch($auditEvents);
+            if ($auditEvents !== [] && $this->recordReadAudit) {
+                new CatalogAudit($this->db, $this->recordReadAudit)->readBatch($auditEvents);
             }
         } catch (QueryException) {
             throw new CatalogStorageFailure;

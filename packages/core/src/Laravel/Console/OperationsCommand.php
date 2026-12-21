@@ -17,6 +17,7 @@ use Proxyma\Application\Health\ResetHealth;
 use Proxyma\Application\Maintenance\BoundedProbe;
 use Proxyma\Application\Recovery\Reconciler;
 use Proxyma\Application\Recovery\RetentionPruner;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Domain\Catalog\CatalogMutationActor;
 use Proxyma\Domain\Execution\ExecutionBlocked;
@@ -53,8 +54,9 @@ abstract class OperationsCommand extends Command
                 return self::SUCCESS;
             }
             if (static::ACTION === 'prune') {
+                $maxLimit = $this->laravel->make(ProxymaOptions::class)->maintenance->pruneMaxLimit;
                 $result = ['removed' => $this->laravel->make(RetentionPruner::class)->prune($tenant,
-                    $this->integerOption('retention', 1, 2147483647), $this->integerOption('limit', 1, 64))];
+                    $this->integerOption('retention', 1, 2147483647), $this->integerOption('limit', 1, $maxLimit))];
             } elseif (static::ACTION === 'metrics') {
                 $result = $this->laravel->make(OperationsMetrics::class)->snapshot($tenant, $this->integerOption('limit', 1, 64));
             } elseif (static::ACTION === 'reset') {

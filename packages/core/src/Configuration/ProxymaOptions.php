@@ -41,6 +41,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         'egress',
         'extensions',
         'policy',
+        'audit',
     ];
 
     /**
@@ -68,6 +69,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         public ?string $schema = null,
         public array $privateProxies = [],
         public EgressOptions $egress = new EgressOptions,
+        public AuditOptions $audit = new AuditOptions,
     ) {}
 
     /** @param array<array-key, mixed> $config */
@@ -123,6 +125,7 @@ final readonly class ProxymaOptions implements OptionsFactory
         $rawEgress = self::requireSectionArray($validator, $path.'.egress', $config['egress'] ?? []);
         $rawExtensions = self::requireSectionArray($validator, $path.'.extensions', $config['extensions'] ?? []);
         $rawPolicy = self::requireSectionArray($validator, $path.'.policy', $config['policy'] ?? []);
+        $rawAudit = self::requireSectionArray($validator, $path.'.audit', $config['audit'] ?? []);
 
         $validator->failIfAny();
 
@@ -146,6 +149,7 @@ final readonly class ProxymaOptions implements OptionsFactory
             schema: $schema,
             privateProxies: $privateProxies,
             egress: EgressOptions::fromArray($rawEgress, $path.'.egress'),
+            audit: AuditOptions::fromArray($rawAudit, $path.'.audit'),
         );
     }
 

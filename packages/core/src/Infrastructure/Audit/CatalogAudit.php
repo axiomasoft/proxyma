@@ -30,7 +30,7 @@ final readonly class CatalogAudit
         'shared_route_grants' => ['id', 'tenant_key', 'consumer_tenant_key', 'route_id', 'revision', 'retired_at'],
     ];
 
-    public function __construct(private Connection $db) {}
+    public function __construct(private Connection $db, private bool $recordReads = true) {}
 
     public static function key(string $key): string
     {
@@ -62,6 +62,10 @@ final readonly class CatalogAudit
 
     public function read(string $table, Uuid $id, string $ability, TenantContext $context, int $revision): void
     {
+        if (! $this->recordReads) {
+            return;
+        }
+
         PackageSchema::query($this->db, 'audit_events')->insert(
             self::readRow($table, $id, $ability, $context, $revision),
         );
@@ -72,7 +76,7 @@ final readonly class CatalogAudit
      */
     public function readBatch(array $events): void
     {
-        if ($events === []) {
+        if (! $this->recordReads || $events === []) {
             return;
         }
 

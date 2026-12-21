@@ -84,7 +84,12 @@ final class ProxymaAdmissionRegistrar implements PackageRegistrar
         $app->bind(CompletionCoordinator::class);
         $app->alias(CompletionCoordinator::class, Completion::class);
         $app->bind(Reconciler::class);
-        $app->bind(RetentionPruner::class);
+        $app->bind(RetentionPruner::class, static fn (Application $app): RetentionPruner => new RetentionPruner(
+            $app->make(TransactionCoordinator::class),
+            $app->make(ReconcileRepository::class),
+            $app->make(CatalogAccess::class),
+            $app->make(ProxymaOptions::class)->maintenance->pruneMaxLimit,
+        ));
         $app->bind(MaintenanceSchedule::class, static fn (Application $app): MaintenanceSchedule => new MaintenanceSchedule(
             $app->make(ProxymaOptions::class),
         ));

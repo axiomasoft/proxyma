@@ -34,7 +34,7 @@ final readonly class DatabaseCatalogQueries implements CatalogQueries, RouteAcce
 {
     private const string COLLECTION_SENTINEL = '00000000-0000-0000-0000-000000000001';
 
-    public function __construct(private Connection $db, private CatalogAccess $access) {}
+    public function __construct(private Connection $db, private CatalogAccess $access, private bool $recordReadAudit = true) {}
 
     public function findEndpoint(TenantKey $tenant, Uuid $endpointId): ?Endpoint
     {
@@ -91,7 +91,7 @@ final readonly class DatabaseCatalogQueries implements CatalogQueries, RouteAcce
                     $routes[] = $route;
                 }
             }
-            new CatalogAudit($this->db)->read('route_profiles', $profileId, 'catalog.profile.select', $context, $profile === null ? 0 : RowValues::colInt($profile, 'revision'));
+            new CatalogAudit($this->db, $this->recordReadAudit)->read('route_profiles', $profileId, 'catalog.profile.select', $context, $profile === null ? 0 : RowValues::colInt($profile, 'revision'));
 
             return $routes;
         } catch (QueryException) {
@@ -393,7 +393,7 @@ final readonly class DatabaseCatalogQueries implements CatalogQueries, RouteAcce
         $context = $this->access->authorize($tenant, $ability, $id);
         try {
             $result = $load();
-            new CatalogAudit($this->db)->read($table, $id, $ability, $context, $result->revision ?? 0);
+            new CatalogAudit($this->db, $this->recordReadAudit)->read($table, $id, $ability, $context, $result->revision ?? 0);
 
             return $result;
         } catch (QueryException) {

@@ -7970,6 +7970,15 @@
                             "optional": false,
                             "default": null,
                             "flags": 4
+                        },
+                        {
+                            "name": "maxLimit",
+                            "type": "int",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "self::DEFAULT_MAX_LIMIT",
+                            "flags": 4
                         }
                     ],
                     "return": null,
@@ -8015,7 +8024,14 @@
                 }
             },
             "properties": {},
-            "constants": [],
+            "constants": [
+                {
+                    "name": "DEFAULT_MAX_LIMIT",
+                    "type": "int",
+                    "visibility": "public",
+                    "final": false
+                }
+            ],
             "enum_backing": null,
             "enum_cases": []
         },
@@ -8371,6 +8387,75 @@
                             "variadic": false,
                             "optional": false,
                             "default": null,
+                            "flags": 0
+                        }
+                    ],
+                    "return": "self",
+                    "doc": []
+                }
+            },
+            "properties": {},
+            "constants": [],
+            "enum_backing": null,
+            "enum_cases": []
+        },
+        "Proxyma\\Configuration\\AuditOptions": {
+            "kind": "class",
+            "layer": "api",
+            "since": "1.0",
+            "final": true,
+            "readonly": true,
+            "abstract": false,
+            "extends": [],
+            "implements": [
+                "Packman\\Config\\Contracts\\OptionsFactory"
+            ],
+            "uses": [],
+            "doc": [],
+            "methods": {
+                "__construct": {
+                    "visibility": "public",
+                    "static": false,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "recordReads",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "true",
+                            "flags": 1
+                        }
+                    ],
+                    "return": null,
+                    "doc": []
+                },
+                "fromArray": {
+                    "visibility": "public",
+                    "static": true,
+                    "final": false,
+                    "abstract": false,
+                    "by_reference": false,
+                    "parameters": [
+                        {
+                            "name": "config",
+                            "type": "array",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": false,
+                            "default": null,
+                            "flags": 0
+                        },
+                        {
+                            "name": "path",
+                            "type": "string",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "'proxyma.audit'",
                             "flags": 0
                         }
                     ],
@@ -8829,6 +8914,15 @@
                             "optional": true,
                             "default": "2592000",
                             "flags": 1
+                        },
+                        {
+                            "name": "pruneMaxLimit",
+                            "type": "int",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "self::MAX_PRUNE_LIMIT",
+                            "flags": 1
                         }
                     ],
                     "return": null,
@@ -8865,7 +8959,14 @@
                 }
             },
             "properties": {},
-            "constants": [],
+            "constants": [
+                {
+                    "name": "MAX_PRUNE_LIMIT",
+                    "type": "int",
+                    "visibility": "public",
+                    "final": false
+                }
+            ],
             "enum_backing": null,
             "enum_cases": []
         },
@@ -9165,6 +9266,15 @@
                             "variadic": false,
                             "optional": true,
                             "default": "new \\Proxyma\\Configuration\\EgressOptions()",
+                            "flags": 1
+                        },
+                        {
+                            "name": "audit",
+                            "type": "Proxyma\\Configuration\\AuditOptions",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "new \\Proxyma\\Configuration\\AuditOptions()",
                             "flags": 1
                         }
                     ],
@@ -32500,6 +32610,15 @@
                             "optional": true,
                             "default": "new \\Proxyma\\Application\\Admission\\TrafficSharePolicy()",
                             "flags": 4
+                        },
+                        {
+                            "name": "recordReadAudit",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "true",
+                            "flags": 4
                         }
                     ],
                     "return": null,
@@ -33014,6 +33133,15 @@
                             "variadic": false,
                             "optional": false,
                             "default": null,
+                            "flags": 4
+                        },
+                        {
+                            "name": "recordReadAudit",
+                            "type": "bool",
+                            "by_reference": false,
+                            "variadic": false,
+                            "optional": true,
+                            "default": "true",
                             "flags": 4
                         }
                     ],

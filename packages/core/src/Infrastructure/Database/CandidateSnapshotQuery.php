@@ -31,7 +31,7 @@ use stdClass;
 final readonly class CandidateSnapshotQuery implements CandidateSnapshots
 {
     public function __construct(private Connection $db, private CatalogAccess $access, private StrategyRegistry $strategies,
-        private TrafficSharePolicy $traffic = new TrafficSharePolicy) {}
+        private TrafficSharePolicy $traffic = new TrafficSharePolicy, private bool $recordReadAudit = true) {}
 
     public function load(TenantKey $tenant, Uuid $profileId, Uuid $targetId, EffectivePolicy $policy): CandidateSnapshot
     {
@@ -63,8 +63,8 @@ final readonly class CandidateSnapshotQuery implements CandidateSnapshots
             ->leftJoin($t['target_health'].' as h', fn (JoinClause $j): JoinClause => $j->on('h.tenant_key', '=', 'x.tenant_key')->on('h.target_id', '=', 'x.id'))
             ->where('x.tenant_key', $tenant->value)->where('x.id', $targetId->value)
             ->select(['x.*', 'h.state as health_state', 'h.availability as availability', 'h.health_epoch as health_epoch', 'h.state_version as health_version'])->first();
-        if ($recordAudit) {
-            $audit = new CatalogAudit($this->db);
+        if ($recordAudit && $this->recordReadAudit) {
+            $audit = new CatalogAudit($this->db, $this->recordReadAudit);
             $audit->read('route_profiles', $profileId, 'catalog.profile.select', $context, $profile === null ? 0 : RowValues::colInt($profile, 'revision'));
             $audit->read('targets', $targetId, 'catalog.target.read', $targetContext, $target === null ? 0 : RowValues::colInt($target, 'revision'));
         }

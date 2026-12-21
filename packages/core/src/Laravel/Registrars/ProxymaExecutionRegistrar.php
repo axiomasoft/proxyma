@@ -83,6 +83,7 @@ final class ProxymaExecutionRegistrar implements PackageRegistrar
             $app->make(CatalogAccess::class),
             $app->make(StrategyRegistry::class),
             $app->make(TrafficSharePolicy::class),
+            $app->make(ProxymaOptions::class)->audit->recordReads,
         ));
         $app->bind(CandidateSnapshotQuery::class, static fn (Application $app): CandidateSnapshots => $app->make(CandidateSnapshots::class));
 

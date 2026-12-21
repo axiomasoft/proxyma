@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use Packman\Attributes\Api;
 use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Authorization\CatalogAccess;
+use Proxyma\Configuration\MaintenanceOptions;
 use Proxyma\Domain\Execution\Uuid;
 use Proxyma\Domain\Policy\TenantKey;
 use Proxyma\Infrastructure\Database\DatabaseClock;
@@ -21,12 +22,23 @@ use stdClass;
 #[Api(since: '1.0')]
 final readonly class RetentionPruner
 {
-    public function __construct(private TransactionCoordinator $transactions, private ReconcileRepository $repository, private CatalogAccess $access) {}
+    public const int DEFAULT_MAX_LIMIT = MaintenanceOptions::MAX_PRUNE_LIMIT;
+
+    public function __construct(
+        private TransactionCoordinator $transactions,
+        private ReconcileRepository $repository,
+        private CatalogAccess $access,
+        private int $maxLimit = self::DEFAULT_MAX_LIMIT,
+    ) {
+        if ($this->maxLimit < 1 || $this->maxLimit > MaintenanceOptions::MAX_PRUNE_LIMIT) {
+            throw new InvalidArgumentException('Retention max limit must be between 1 and '.MaintenanceOptions::MAX_PRUNE_LIMIT.'.');
+        }
+    }
 
     public function prune(TenantKey $tenant, int $retentionSeconds = 2592000, int $limit = 32): int
     {
-        if ($retentionSeconds < 1 || $limit < 1 || $limit > 64) {
-            throw new InvalidArgumentException('Positive retention and page 1..64 are required.');
+        if ($retentionSeconds < 1 || $limit < 1 || $limit > $this->maxLimit) {
+            throw new InvalidArgumentException('Positive retention and page 1..'.$this->maxLimit.' are required.');
         }
         $scope = $this->transactions->scope;
         $scope->assertOutsideTransaction();
