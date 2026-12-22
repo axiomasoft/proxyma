@@ -12,8 +12,10 @@ use Proxyma\Filament\Internal\FilamentValue;
 #[Api(since: '1.0')]
 class AuditPage extends OperationsPage
 {
+    #[Override]
     protected string $view = 'proxyma-filament::filament.pages.audit-page';
 
+    #[Override]
     protected static string $kind = 'audit';
 
     #[Override]

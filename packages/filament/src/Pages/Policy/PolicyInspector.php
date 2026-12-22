@@ -14,6 +14,7 @@ use UnitEnum;
 #[Api(since: '1.0')]
 class PolicyInspector extends BindingsPage
 {
+    #[Override]
     protected static bool $readOnly = true;
 
     #[Override]

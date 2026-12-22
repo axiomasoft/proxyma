@@ -22,6 +22,7 @@ use Proxyma\Filament\Internal\FilamentValue;
 #[Api(since: '1.0')]
 class Routes extends CatalogPage
 {
+    #[Override]
     protected static string $kind = 'route';
 
     /** Stable host-facing gate key (`pages.proxyma-routes`); the URL slug is built separately by getSlug(). */

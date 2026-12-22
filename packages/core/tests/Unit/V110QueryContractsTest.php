@@ -373,9 +373,7 @@ it('runs DiagnosticsQueries::inspectRoutesHealth and LazyDiagnosticsQueries insi
     $diagnostics = $this->app->make(DiagnosticsQueries::class);
     $lazy = new LazyDiagnosticsQueries(static fn (): DiagnosticsQueries => $diagnostics);
 
-    $result = $db->transaction(static function () use ($lazy, $tenant, $route1, $route2, $routeForeign): array {
-        return $lazy->inspectRoutesHealth($tenant, [$route1, $route2, $routeForeign, $route1]);
-    });
+    $result = $db->transaction(static fn (): array => $lazy->inspectRoutesHealth($tenant, [$route1, $route2, $routeForeign, $route1]));
 
     expect(array_keys($result))->toBe([$route1->value])
         ->and($result[$route1->value])->toBeInstanceOf(HealthSnapshot::class)

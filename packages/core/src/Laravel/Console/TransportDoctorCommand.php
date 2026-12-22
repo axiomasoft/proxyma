@@ -6,6 +6,7 @@ namespace Proxyma\Laravel\Console;
 
 use Illuminate\Console\Command;
 use LogicException;
+use Override;
 use Packman\Attributes\Api;
 use Proxyma\Domain\Catalog\ProxyProtocol;
 use Proxyma\Infrastructure\Http\TransportDoctor;
@@ -13,8 +14,10 @@ use Proxyma\Infrastructure\Http\TransportDoctor;
 #[Api(since: '1.0')]
 final class TransportDoctorCommand extends Command
 {
+    #[Override]
     protected $signature = 'proxyma:transport-doctor {--protocol=* : Required proxy protocols (http, https, socks5)}';
 
+    #[Override]
     protected $description = 'Check local cURL support before enabling proxy protocols; performs no network I/O';
 
     public function handle(): int

@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Connection;
+use Illuminate\Database\Events\TransactionCommitted;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Diagnostics\AdmissionDiagnosis;
 use Proxyma\Application\Maintenance\MaintenanceSchedule;
@@ -275,10 +276,28 @@ it('prune crash откатывает текущий root и restart заверш
         ->and($this->table('operations')->count())->toBe(1)->and($this->table('demands')->count())->toBe(0);
 });
 
+it('repairs drift against live leases without altering quota or debt', function (): void {
+    $this->quotaPrepared();
+    $before = $this->accounting();
+    $quota = $this->quotaCounts();
+    $this->table('budgets')->where('tenant_key', $this->tenant->value)->where('inflight', '>', 0)->update(['inflight' => 0]);
+
+    expect($this->reconciler->run($this->tenant)->changed)->toBeGreaterThan(0)
+        ->and($this->accounting())->toBe($before)
+        ->and($this->quotaCounts())->toBe($quota)
+        ->and($this->reconciler->run($this->tenant)->changed)->toBe(0);
+});
+
 it('reconcile берёт root до budgets и permits в canonical subset', function (): void {
     $this->quotaPrepared();
     $this->moveSqlClock('2030-06-01T10:12:00Z');
     $queries = [];
+    // The inflight repair commits separately. Check lock order within the root transaction.
+    $this->db->getEventDispatcher()->listen(TransactionCommitted::class, function (TransactionCommitted $event) use (&$queries): void {
+        if ($event->connection === $this->db && $this->db->transactionLevel() === 0 && ! str_contains(implode(' ', $queries), PackageSchema::tables()['operations'])) {
+            $queries = [];
+        }
+    });
     $this->db->listen(function ($event) use (&$queries): void {
         if (str_contains(strtolower($event->sql), 'for update')) {
             $queries[] = strtolower($event->sql);

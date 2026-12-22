@@ -39,8 +39,10 @@ use Proxyma\Filament\Pages\Operations\OperationsPage;
 #[Api(since: '1.0')]
 class HealthPage extends OperationsPage
 {
+    #[Override]
     protected string $view = 'proxyma-filament::filament.pages.health-page';
 
+    #[Override]
     protected static string $kind = 'health';
 
     #[Locked]

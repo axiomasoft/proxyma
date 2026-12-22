@@ -21,6 +21,7 @@ use Proxyma\Filament\Internal\FilamentValue;
 #[Api(since: '1.0')]
 class RouteProfiles extends CatalogPage
 {
+    #[Override]
     protected static string $kind = 'profile';
 
     /** Stable host-facing gate key (`pages.proxyma-profiles`); the URL slug is built separately by getSlug(). */

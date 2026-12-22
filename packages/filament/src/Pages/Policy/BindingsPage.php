@@ -44,6 +44,7 @@ class BindingsPage extends Page
 {
     use AuthorizesPage;
 
+    #[Override]
     protected string $view = 'proxyma-filament::bindings';
 
     protected static bool $readOnly = false;

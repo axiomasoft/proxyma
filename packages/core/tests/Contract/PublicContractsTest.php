@@ -568,7 +568,7 @@ it('proves OwnerAuthority, TransactionCoordinator, CommitLatch, and joint claim 
     ]];
 
     $readState = static function () use (&$stateStack): array {
-        return $stateStack[array_key_last($stateStack)];
+        return array_last($stateStack);
     };
 
     $writeState = static function (array $next) use (&$stateStack): void {
@@ -579,7 +579,7 @@ it('proves OwnerAuthority, TransactionCoordinator, CommitLatch, and joint claim 
         connectionName: 'pgsql',
         customTransactionDriver: static function (Closure $callback) use (&$currentTxLevel, &$stateStack) {
             $currentTxLevel++;
-            $stateStack[] = $stateStack[array_key_last($stateStack)];
+            $stateStack[] = array_last($stateStack);
             try {
                 $result = $callback();
                 $committedFrame = array_pop($stateStack);

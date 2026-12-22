@@ -102,10 +102,10 @@ final readonly class CompletionCoordinator implements Completion
                 $t = PackageSchema::tables($db);
                 $root = $this->repository->root($tenant, $operation->value, $tx) ?? throw new AdmissionRejected('operation_missing');
                 $state = $this->repository->lockSubset($root, $tx);
-                $attempt = array_values(array_filter(
+                $attempt = array_first(array_filter(
                     $state['attempts'],
                     static fn (stdClass $a): bool => RowValues::colStr($a, 'physical_attempt_id') === $physical->value,
-                ))[0] ?? throw new AdmissionRejected('authorization_missing');
+                )) ?? throw new AdmissionRejected('authorization_missing');
                 $permitsById = [];
                 foreach ($state['permits'] as $permitRow) {
                     $permitsById[RowValues::colStr($permitRow, 'id')] = $permitRow;

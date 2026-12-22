@@ -34,6 +34,7 @@ use Throwable;
 #[Api(since: '1.0')]
 class Endpoints extends CatalogPage
 {
+    #[Override]
     protected static string $kind = 'endpoint';
 
     /** Stable host-facing gate key (`pages.proxyma-endpoints`); the URL slug is built separately by getSlug(). */

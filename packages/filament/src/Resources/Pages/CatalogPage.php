@@ -51,6 +51,7 @@ abstract class CatalogPage extends Page implements HasTable
     use AuthorizesPage;
     use InteractsWithTable;
 
+    #[Override]
     protected string $view = 'proxyma-filament::catalog';
 
     protected static string $kind;

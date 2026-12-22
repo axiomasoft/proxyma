@@ -23,8 +23,10 @@ use Proxyma\Filament\Pages\Operations\OperationsPage;
 #[Api(since: '1.0')]
 class BudgetsPage extends OperationsPage
 {
+    #[Override]
     protected string $view = 'proxyma-filament::filament.pages.budgets-page';
 
+    #[Override]
     protected static string $kind = 'budgets';
 
     #[Override]

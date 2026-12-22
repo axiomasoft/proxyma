@@ -28,6 +28,6 @@ final readonly class ExecutionSucceeded implements ExecutionResult
         }
 
         $this->attemptIds = $attemptIds;
-        $this->finalAttemptId = $attemptIds[array_key_last($attemptIds)];
+        $this->finalAttemptId = array_last($attemptIds);
     }
 }

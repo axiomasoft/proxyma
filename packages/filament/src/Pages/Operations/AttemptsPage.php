@@ -13,8 +13,10 @@ use Proxyma\Filament\Internal\FilamentValue;
 #[Api(since: '1.0')]
 class AttemptsPage extends OperationsPage
 {
+    #[Override]
     protected string $view = 'proxyma-filament::filament.pages.attempts-page';
 
+    #[Override]
     protected static string $kind = 'attempts';
 
     #[Override]

@@ -6,6 +6,7 @@ namespace Proxyma\Infrastructure\Eloquent;
 
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
+use Override;
 use Packman\Attributes\Internal;
 use Proxyma\Infrastructure\Database\PackageSchema;
 
@@ -13,10 +14,13 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 #[Internal]
 abstract class AuthorityRecord extends Model
 {
+    #[Override]
     public $incrementing = false;
 
+    #[Override]
     protected $keyType = 'string';
 
+    #[Override]
     protected $guarded = ['*'];
 
     /** @param array<string, mixed> $attributes */
