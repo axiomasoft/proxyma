@@ -6,6 +6,16 @@
         "proxyma": {
             "type": "object",
             "properties": {
+                "audit": {
+                    "type": "object",
+                    "properties": {
+                        "record_reads": {
+                            "type": "boolean",
+                            "default": true
+                        }
+                    },
+                    "additionalProperties": false
+                },
                 "connection": {
                     "type": "string",
                     "default": "pgsql"
@@ -159,6 +169,10 @@
                         "batch_size": {
                             "type": "integer",
                             "default": 32
+                        },
+                        "prune_max_limit": {
+                            "type": "integer",
+                            "default": 1000
                         },
                         "retention_seconds": {
                             "type": "integer",

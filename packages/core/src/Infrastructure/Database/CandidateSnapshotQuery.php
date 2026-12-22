@@ -31,7 +31,7 @@ use stdClass;
 final readonly class CandidateSnapshotQuery implements CandidateSnapshots
 {
     public function __construct(private Connection $db, private CatalogAccess $access, private StrategyRegistry $strategies,
-        private TrafficSharePolicy $traffic = new TrafficSharePolicy) {}
+        private TrafficSharePolicy $traffic = new TrafficSharePolicy, private bool $recordReadAudit = true) {}
 
     public function load(TenantKey $tenant, Uuid $profileId, Uuid $targetId, EffectivePolicy $policy): CandidateSnapshot
     {
@@ -63,8 +63,8 @@ final readonly class CandidateSnapshotQuery implements CandidateSnapshots
             ->leftJoin($t['target_health'].' as h', fn (JoinClause $j): JoinClause => $j->on('h.tenant_key', '=', 'x.tenant_key')->on('h.target_id', '=', 'x.id'))
             ->where('x.tenant_key', $tenant->value)->where('x.id', $targetId->value)
             ->select(['x.*', 'h.state as health_state', 'h.availability as availability', 'h.health_epoch as health_epoch', 'h.state_version as health_version'])->first();
-        if ($recordAudit) {
-            $audit = new CatalogAudit($this->db);
+        if ($recordAudit && $this->recordReadAudit) {
+            $audit = new CatalogAudit($this->db, $this->recordReadAudit);
             $audit->read('route_profiles', $profileId, 'catalog.profile.select', $context, $profile === null ? 0 : RowValues::colInt($profile, 'revision'));
             $audit->read('targets', $targetId, 'catalog.target.read', $targetContext, $target === null ? 0 : RowValues::colInt($target, 'revision'));
         }
@@ -205,12 +205,12 @@ final readonly class CandidateSnapshotQuery implements CandidateSnapshots
                 ->select(['b.*'])->selectRaw('extract(epoch from b.tat) as tat_epoch, extract(epoch from b.send_tat) as send_tat_epoch')
                 ->selectSub(static function (Builder $q) use ($quota): void {
                     $q->from($quota.' as q')->selectRaw('q.reserved + q.spent')
-                        ->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
+                        ->whereColumn('q.tenant_key', 'b.tenant_key')->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
                         ->where('q.window_kind', 'hour')->whereRaw('q.starts_at <= clock_timestamp()')->whereRaw('q.ends_at > clock_timestamp()');
                 }, 'hour_used')
                 ->selectSub(static function (Builder $q) use ($quota): void {
                     $q->from($quota.' as q')->selectRaw('q.reserved + q.spent')
-                        ->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
+                        ->whereColumn('q.tenant_key', 'b.tenant_key')->whereColumn('q.budget_id', 'b.id')->whereColumn('q.policy_key', 'b.quota_policy_key')
                         ->where('q.window_kind', 'day')->whereRaw('q.starts_at <= clock_timestamp()')->whereRaw('q.ends_at > clock_timestamp()');
                 }, 'day_used')
                 ->selectSub(static function (Builder $q) use ($quota): void {

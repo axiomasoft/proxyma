@@ -101,7 +101,12 @@ final readonly class ReservationService
             throw new AdmissionRejected('reservation_policy_mismatch');
         }
         $special = [$request->url->origin->budgetScopeKey(), $request->url->origin->routeScopeKey($route->id), $request->url->origin->egressScopeKey($route->egress)];
-        $extra = array_values(array_filter($policy->budgets, static fn (BudgetConstraint $b): bool => (! str_starts_with($b->scopeKey, 'origin:')
+        // Probe scopes belong only to probes of this exact origin.
+        if ($operation->purpose === DemandPurpose::Probe) {
+            $special[] = $request->url->origin->probeScopeKey();
+        }
+        $extra = array_values(array_filter($policy->budgets, static fn (BudgetConstraint $b): bool => (! str_starts_with($b->scopeKey, 'probe:')
+            && ! str_starts_with($b->scopeKey, 'origin:')
             && ! str_starts_with($b->scopeKey, 'route-origin:') && ! str_starts_with($b->scopeKey, 'egress-origin:')) || in_array($b->scopeKey, $special, true)));
         $trafficScope = TrafficSharePolicy::scope($request->url->origin, $request->trafficClass);
         $persistedTraffic = PackageSchema::query($this->transactions->scope->connection, 'budgets')

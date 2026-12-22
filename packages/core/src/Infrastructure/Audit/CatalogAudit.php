@@ -30,7 +30,7 @@ final readonly class CatalogAudit
         'shared_route_grants' => ['id', 'tenant_key', 'consumer_tenant_key', 'route_id', 'revision', 'retired_at'],
     ];
 
-    public function __construct(private Connection $db) {}
+    public function __construct(private Connection $db, private bool $recordReads = true) {}
 
     public static function key(string $key): string
     {
@@ -62,11 +62,65 @@ final readonly class CatalogAudit
 
     public function read(string $table, Uuid $id, string $ability, TenantContext $context, int $revision): void
     {
-        PackageSchema::query($this->db, 'audit_events')->insert(['tenant_key' => $context->tenant->value,
-            'actor_type' => $context->actor->type, 'actor_id' => hash('sha256', $context->actor->id),
-            'reason' => hash('sha256', 'catalog-read'), 'ability' => $ability, 'entity_type' => $table, 'entity_id' => $id->value,
-            'event_kind' => 'read', 'previous_revision' => $revision, 'revision' => $revision,
-            'idempotency_key' => self::key(Uuid::random()->value), 'command_hash' => hash('sha256', $ability.$id->value),
-            'result' => '{"before_fields":[],"after_fields":[]}']);
+        if (! $this->recordReads) {
+            return;
+        }
+
+        PackageSchema::query($this->db, 'audit_events')->insert(
+            self::readRow($table, $id, $ability, $context, $revision),
+        );
+    }
+
+    /**
+     * @param  list<array{table: string, id: Uuid, ability: string, context: TenantContext, revision: int}>  $events
+     */
+    public function readBatch(array $events): void
+    {
+        if (! $this->recordReads || $events === []) {
+            return;
+        }
+
+        $rows = [];
+        foreach ($events as $event) {
+            $rows[] = self::readRow(
+                $event['table'],
+                $event['id'],
+                $event['ability'],
+                $event['context'],
+                $event['revision'],
+            );
+        }
+
+        if (count($rows) <= 500) {
+            PackageSchema::query($this->db, 'audit_events')->insert($rows);
+
+            return;
+        }
+
+        $this->db->transaction(function () use ($rows): void {
+            foreach (array_chunk($rows, 500) as $chunk) {
+                PackageSchema::query($this->db, 'audit_events')->insert($chunk);
+            }
+        });
+    }
+
+    /** @return array<string, int|string> */
+    private static function readRow(string $table, Uuid $id, string $ability, TenantContext $context, int $revision): array
+    {
+        return [
+            'tenant_key' => $context->tenant->value,
+            'actor_type' => $context->actor->type,
+            'actor_id' => hash('sha256', $context->actor->id),
+            'reason' => hash('sha256', 'catalog-read'),
+            'ability' => $ability,
+            'entity_type' => $table,
+            'entity_id' => $id->value,
+            'event_kind' => 'read',
+            'previous_revision' => $revision,
+            'revision' => $revision,
+            'idempotency_key' => self::key(Uuid::random()->value),
+            'command_hash' => hash('sha256', $ability.$id->value),
+            'result' => '{"before_fields":[],"after_fields":[]}',
+        ];
     }
 }

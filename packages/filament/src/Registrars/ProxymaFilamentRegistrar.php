@@ -41,13 +41,15 @@ final class ProxymaFilamentRegistrar implements PackageRegistrar
         ));
 
         $app->bind(CatalogBrowser::class, static function (Application $app): CatalogBrowser {
-            $connection = $app->make(ProxymaOptions::class)->connection;
+            $options = $app->make(ProxymaOptions::class);
+            $connection = $options->connection;
 
             return new CatalogBrowser(
                 $app->make('db')->connection($connection !== '' ? $connection : 'pgsql'),
                 $app->make(CatalogAccess::class),
                 $app->make(CatalogQueries::class),
                 $app->make(TenantContextResolver::class),
+                $options->audit->recordReads,
             );
         });
 

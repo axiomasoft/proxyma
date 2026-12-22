@@ -87,7 +87,13 @@ return [
 
     'scheduler' => ['enabled' => false],
 
-    'maintenance' => ['batch_size' => 32, 'retention_seconds' => 2592000],
+    'maintenance' => ['batch_size' => 32, 'retention_seconds' => 2592000, 'prune_max_limit' => 1000],
+
+    // Set `record_reads` to false to suppress `event_kind = 'read'` rows in pxm_audit_events.
+    // Mutation audits are always recorded regardless of this flag.
+    'audit' => [
+        'record_reads' => true,
+    ],
 
     // Exact proxy host => list of allowed non-public canonical IP bindings.
     'private_proxies' => [],

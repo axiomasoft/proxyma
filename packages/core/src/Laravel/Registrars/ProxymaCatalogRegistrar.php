@@ -87,6 +87,7 @@ final class ProxymaCatalogRegistrar implements PackageRegistrar
         $app->bind(DatabaseCatalogQueries::class, static fn (Application $app): DatabaseCatalogQueries => new DatabaseCatalogQueries(
             self::connection($app),
             $app->make(CatalogAccess::class),
+            $app->make(ProxymaOptions::class)->audit->recordReads,
         ));
         $app->alias(DatabaseCatalogCommands::class, CatalogCommands::class);
         $app->alias(DatabaseCatalogCommands::class, SharedRouteCommands::class);

@@ -27,7 +27,9 @@ use Packman\Attributes\Internal;
 use Packman\Filament\Concerns\Authorization\AuthorizesPage;
 use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Catalog\CatalogConflict;
+use Proxyma\Application\Catalog\CatalogInvalidMutation;
 use Proxyma\Application\Catalog\CatalogNotFound;
+use Proxyma\Application\Catalog\CatalogStorageFailure;
 use Proxyma\Contracts\Authorization\TenantContextResolver;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Domain\Catalog\Endpoint;
@@ -173,24 +175,43 @@ abstract class CatalogPage extends Page implements HasTable
     public function save(): void
     {
         $this->guardWrite();
+        $state = $this->form->getState();
         try {
-            $state = $this->form->getState();
             $value = app(SaveCatalog::class)->save(static::$kind, $this->recordId, $this->revision, $state);
-            $this->catalogExtension()->afterSave(static::$kind, $value, $state);
-            $this->revision = $value->revision;
-            $this->data['reason'] = '';
-            $this->resetTable();
-            Notification::make()
-                ->title(__('proxyma-filament::proxyma.common.saved'))
-                ->success()
-                ->send();
         } catch (CatalogConflict) {
             throw ValidationException::withMessages(['data' => __('proxyma-filament::proxyma.common.conflict')]);
+        } catch (CatalogInvalidMutation|InvalidArgumentException) {
+            throw ValidationException::withMessages(['data' => __('proxyma-filament::proxyma.common.invalid_input')]);
+        } catch (CatalogStorageFailure) {
+            throw ValidationException::withMessages(['data' => __('proxyma-filament::proxyma.common.storage_failure')]);
         } catch (CatalogNotFound) {
             abort(404);
         } catch (AuthorizationDenied) {
             abort(403);
         }
+
+        $this->revision = $value->revision;
+        $this->data['reason'] = '';
+        $this->resetTable();
+
+        try {
+            $this->catalogExtension()->afterSave(static::$kind, $value, $state);
+        } catch (ValidationException $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            report($exception);
+            Notification::make()
+                ->title(__('proxyma-filament::proxyma.common.saved_extension_failed'))
+                ->warning()
+                ->send();
+
+            return;
+        }
+
+        Notification::make()
+            ->title(__('proxyma-filament::proxyma.common.saved'))
+            ->success()
+            ->send();
     }
 
     public function table(Table $table): Table

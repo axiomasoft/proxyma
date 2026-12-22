@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Model;
 use Override;
 use Packman\Attributes\Internal;
 use Packman\Context\Contracts\ContextResolverInterface;
+use Packman\Context\Contracts\ContextScopeInterface;
 use Packman\Context\Data\ScopeRef;
 use Packman\Context\Exceptions\ScopeUnavailableException;
 use Packman\Filament\Contracts\FilamentPanelPlugin;
@@ -270,14 +271,33 @@ final readonly class ProxymaSurfaceGate implements FilamentSurfaceGate
         $admission = $this->container->make(PanelAdmitter::class);
         $scope = $this->resolveScope();
 
-        if ($panel->tenantMode() === TenantMode::Required && in_array($scope->id(), ['global', 'system', ''], true)) {
+        if ($scope === null) {
             return false;
         }
 
-        return $admission->admit($panel, $user, $scope) !== null;
+        try {
+            $id = $scope->id();
+
+            if ($id === '' || ($panel->tenantMode() === TenantMode::Required && in_array($id, ['global', 'system'], true))) {
+                return false;
+            }
+
+            $snapshot = $scope instanceof ScopeRef ? $scope : new ScopeRef($id);
+            $admitted = $admission->admit($panel, $user, $snapshot);
+
+            return $admitted !== null
+                && ! $admitted->scopedWitness
+                && $admitted->scopeType === null
+                && $admitted->scopeId === null
+                && $admitted->tenant->id() === $id
+                && $scope->id() === $id
+                && $this->resolveScope()?->id() === $id;
+        } catch (ScopeUnavailableException) {
+            return false;
+        }
     }
 
-    private function resolveScope(): ScopeRef
+    private function resolveScope(): ?ContextScopeInterface
     {
         if ($this->container === null || ! $this->container->bound(ContextResolverInterface::class)) {
             return new ScopeRef('global');
@@ -286,15 +306,9 @@ final readonly class ProxymaSurfaceGate implements FilamentSurfaceGate
         $resolver = $this->container->make(ContextResolverInterface::class);
 
         try {
-            $resolved = $resolver->current();
-
-            if ($resolved === null) {
-                return new ScopeRef('global');
-            }
-
-            return $resolved instanceof ScopeRef ? $resolved : new ScopeRef($resolved->id());
+            return $resolver->current();
         } catch (ScopeUnavailableException) {
-            return new ScopeRef('global');
+            return null;
         }
     }
 

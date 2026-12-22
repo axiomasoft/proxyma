@@ -31,6 +31,6 @@ final readonly class MaintenanceSchedule
         }
 
         $schedule->command('proxyma:reconcile', ['--limit' => $limit])->everyMinute()->withoutOverlapping();
-        $schedule->command('proxyma:prune', ['--limit' => $limit, '--retention' => $retention])->daily()->withoutOverlapping();
+        $schedule->command('proxyma:prune', ['--limit' => min($limit, $this->options->maintenance->pruneMaxLimit), '--retention' => $retention])->daily()->withoutOverlapping();
     }
 }

@@ -6,6 +6,7 @@ use Proxyma\Application\Authorization\AuthorizationDenied;
 use Proxyma\Application\Catalog\CatalogConflict;
 use Proxyma\Application\Catalog\CatalogInvalidMutation;
 use Proxyma\Application\Catalog\CatalogStorageFailure;
+use Proxyma\Configuration\ProxymaOptions;
 use Proxyma\Contracts\Catalog\CatalogQueries;
 use Proxyma\Contracts\Catalog\SharedRouteCommands;
 use Proxyma\Domain\Catalog\ActorRef;
@@ -125,6 +126,11 @@ it('read audit проверяет actor tenant revision и не возвраща
         ->and(json_decode($event->result, true))->toEqual(['before_fields' => [], 'after_fields' => []]);
     $this->db->statement("ALTER TABLE pxm_audit_events ADD CONSTRAINT fixture_read_failure CHECK (event_kind <> 'read') NOT VALID");
     expect(fn () => $queries->findTarget($this->tenant, $c['target']))->toThrow(CatalogStorageFailure::class);
+    expect($this->table('audit_events')->where('event_kind', 'read')->count())->toBe(1);
+    $this->app['config']->set('proxyma.audit.record_reads', false);
+    $this->app->forgetInstance(ProxymaOptions::class);
+    $this->app->forgetInstance(CatalogQueries::class);
+    expect($this->app->make(CatalogQueries::class)->findTarget($this->tenant, $c['target']))->not->toBeNull();
     expect($this->table('audit_events')->where('event_kind', 'read')->count())->toBe(1);
 });
 

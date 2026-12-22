@@ -336,6 +336,7 @@ final class ClaimSend
             $db->table($t['attempts'])->where('permit_id', $permitId)->where('status', 'authorized')->update([
                 'status' => 'unknown_after_authorization', 'dispatch_refused_at' => $db->raw('clock_timestamp()'),
                 'dispatch_outcome' => 'not_dispatched']);
+            $db->table($t['demands'])->where('id', RowValues::colStr($permit, 'demand_id'))->where('state', 'admitted')->update(['state' => 'expired']);
             $this->reconcile->release($permit, $state);
         });
     }

@@ -6,6 +6,7 @@ namespace Proxyma\Application\Admission;
 
 use Closure;
 use DateTimeImmutable;
+use Illuminate\Contracts\Events\Dispatcher;
 use Illuminate\Database\Connection;
 use Illuminate\Database\DatabaseTransactionRecord;
 use Illuminate\Database\Events\TransactionRolledBack;
@@ -37,11 +38,13 @@ use Proxyma\Infrastructure\Database\PackageSchema;
 use Proxyma\Internal\Database\RowValues;
 use Throwable;
 use WeakMap;
-use WeakReference;
 
 #[Api(since: '1.0')]
 final class TransactionCoordinator implements ClaimActivationAuthority, CoordinatorContract
 {
+    /** @var WeakMap<Dispatcher, WeakMap<self, true>>|null */
+    private static ?WeakMap $rollbackListeners = null;
+
     /** @var WeakMap<DatabaseTransactionRecord, CommitLatch> */
     private WeakMap $latches;
 
@@ -74,13 +77,27 @@ final class TransactionCoordinator implements ClaimActivationAuthority, Coordina
         $this->authorizations = new WeakMap;
         $this->claims = new WeakMap;
         $this->clock = $monotonicClock ?? static fn (): int => (int) hrtime(true);
-        $weak = WeakReference::create($this);
-        $scope->connection->getEventDispatcher()?->listen(TransactionRolledBack::class, static function (TransactionRolledBack $event) use ($weak): void {
-            $coordinator = $weak->get();
-            if ($coordinator !== null && $event->connection === $coordinator->scope->connection && $coordinator->transactionLevel() === 0) {
-                $coordinator->flushRollbackCleanup();
+        $dispatcher = $scope->connection->getEventDispatcher();
+        if ($dispatcher !== null) {
+            self::$rollbackListeners ??= new WeakMap;
+            if (! isset(self::$rollbackListeners[$dispatcher])) {
+                /** @var WeakMap<self, true> $coordinators */
+                $coordinators = new WeakMap;
+                self::$rollbackListeners[$dispatcher] = $coordinators;
+                $dispatcher->listen(TransactionRolledBack::class, static function (TransactionRolledBack $event) use ($coordinators): void {
+                    $matching = [];
+                    foreach ($coordinators as $coordinator => $_) {
+                        if ($event->connection === $coordinator->scope->connection && $coordinator->transactionLevel() === 0) {
+                            $matching[] = $coordinator;
+                        }
+                    }
+                    foreach ($matching as $coordinator) {
+                        $coordinator->flushRollbackCleanup();
+                    }
+                });
             }
-        });
+            self::$rollbackListeners[$dispatcher][$this] = true;
+        }
     }
 
     public function connectionName(): string
