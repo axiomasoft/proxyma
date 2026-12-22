@@ -36,11 +36,12 @@ $identity = SuiteDatabaseConnection::pgsqlIdentity();
 TestDatabaseGuard::assertDestructiveSafe($identity);
 
 $app = Application::create(options: ['extra' => ['providers' => [
-    PackmanServiceProvider::class, SchemaServiceProvider::class, PluginsServiceProvider::class, ProxymaServiceProvider::class,
+    PackmanServiceProvider::class, SchemaServiceProvider::class, PluginsServiceProvider::class,
 ]]]);
 $app['config']->set('database.default', 'pgsql');
 $app['config']->set('database.connections.pgsql', SuiteDatabaseConnection::laravelPgsqlConfig($identity));
 $app['db']->purge('pgsql');
+$app->register(ProxymaServiceProvider::class);
 
 $db = $app['db']->connection('pgsql');
 $schema = 'pxm_sql_'.bin2hex(random_bytes(6));

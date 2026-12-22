@@ -257,7 +257,7 @@ it('config cache сериализует реестр без closures и builders
     $previousBootstrap = $this->app->bootstrapPath();
     mkdir($bootstrap);
     $testbenchBootstrap = dirname(__DIR__, 4).'/vendor/orchestra/testbench-core/laravel/bootstrap/app.php';
-    file_put_contents($bootstrap.'/app.php', '<?php $app = require '.var_export($testbenchBootstrap, true).'; $app->make(\\Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); $app->register(\\Proxyma\\Laravel\\ProxymaServiceProvider::class); $app["config"]->set("proxyma.settings", ["approved_providers" => ["fixture" => FixtureSettingsProvider::class], "providers" => ["fixture"]]); return $app;');
+    file_put_contents($bootstrap.'/app.php', '<?php $app = require '.var_export($testbenchBootstrap, true).'; $app->make(\\Illuminate\\Contracts\\Console\\Kernel::class)->bootstrap(); $app["config"]->set("database.default", "pgsql"); $app->register(\\Proxyma\\Laravel\\ProxymaServiceProvider::class); $app["config"]->set("proxyma.settings", ["approved_providers" => ["fixture" => FixtureSettingsProvider::class], "providers" => ["fixture"]]); return $app;');
     $this->app->useBootstrapPath($bootstrap);
     $old = [getenv('APP_CONFIG_CACHE'), $_ENV['APP_CONFIG_CACHE'] ?? null, $_SERVER['APP_CONFIG_CACHE'] ?? null];
     putenv('APP_CONFIG_CACHE='.$path);
