@@ -6,7 +6,19 @@ use Filament\Facades\Filament;
 use Filament\Panel;
 use Illuminate\Support\Facades\Gate;
 use Livewire\Livewire;
+use Packman\Context\Contracts\ContextResolverInterface;
+use Packman\Context\Contracts\ContextScopeInterface;
+use Packman\Context\Data\ScopeRef;
+use Packman\Context\Exceptions\ScopeUnavailableException;
 use Packman\Filament\Concerns\Authorization\AuthorizesPage;
+use Packman\Panels\Builder\Panel as CorePanel;
+use Packman\Panels\Contracts\Admission\PanelAdmitter;
+use Packman\Panels\Contracts\Registry\PanelRegistry;
+use Packman\Panels\Data\Admission\AdmissionResult;
+use Packman\Panels\Data\Panel\PanelSettings;
+use Packman\Panels\Enums\Admission\TenantMode;
+use Packman\Panels\Enums\Panel\Reads;
+use Packman\Panels\Enums\Panel\StateRefresh;
 use Proxyma\Filament\Pages\Budgets\BudgetsPage;
 use Proxyma\Filament\Pages\Health\HealthPage;
 use Proxyma\Filament\Pages\Operations\AttemptsPage;
@@ -140,4 +152,87 @@ it('isolates ProxymaPlugin instances across multiple Filament panels', function 
         ->and($adminPlugin->isEnforced())->toBeTrue()
         ->and($operatorPlugin->getGuardPanel())->toBe('operator')
         ->and($operatorPlugin->isEnforced())->toBeFalse();
+});
+
+it('enforces guardPanel entry Gate and TenantMode::Required admission on enforced pages', function (): void {
+    $simplePanel = new CorePanel(
+        id: 'guard-simple',
+        label: 'Simple Guard',
+        description: null,
+        default: false,
+        settings: new PanelSettings(null, null, null, 1, Reads::Primary, StateRefresh::Request, false, []),
+        subjectModels: [],
+        pluginIds: [],
+        entryPermission: 'proxyma.panel.enter',
+        tenantMode: TenantMode::None,
+    );
+    $tenantPanel = new CorePanel(
+        id: 'guard-tenant',
+        label: 'Tenant Guard',
+        description: null,
+        default: false,
+        settings: new PanelSettings(null, null, null, 1, Reads::Primary, StateRefresh::Request, false, []),
+        subjectModels: [],
+        pluginIds: [],
+        entryPermission: 'proxyma.panel.enter',
+        tenantMode: TenantMode::Required,
+    );
+
+    $panelsById = ['guard-simple' => $simplePanel, 'guard-tenant' => $tenantPanel];
+    $registry = Mockery::mock(PanelRegistry::class);
+    $registry->shouldReceive('find')->andReturnUsing(static fn (string $id): ?CorePanel => $panelsById[$id] ?? null);
+    app()->instance(PanelRegistry::class, $registry);
+
+    Gate::define('pages.proxyma-endpoints', static fn (): bool => true);
+
+    // Entry permission not registered -> denied.
+    ProxymaPlugin::get()->guardPanel('guard-simple')->enforce();
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Entry permission registered and allowing, TenantMode::None -> allowed.
+    Gate::define('proxyma.panel.enter', static fn (): bool => true);
+    expect(Endpoints::canAccess())->toBeTrue();
+
+    // TenantMode::Required without PanelAdmitter -> denied.
+    ProxymaPlugin::get()->guardPanel('guard-tenant')->enforce();
+    app()->offsetUnset(PanelAdmitter::class);
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Global scope rejected under TenantMode::Required.
+    $scope = new ScopeRef('global');
+    $resolver = Mockery::mock(ContextResolverInterface::class);
+    $resolver->shouldReceive('current')->andReturnUsing(static function () use (&$scope): ?ContextScopeInterface {
+        if ($scope === null) {
+            throw new ScopeUnavailableException('unavailable');
+        }
+
+        return $scope;
+    });
+    app()->instance(ContextResolverInterface::class, $resolver);
+
+    $admitResult = null;
+    $admitter = Mockery::mock(PanelAdmitter::class);
+    $admitter->shouldReceive('admit')->andReturnUsing(static function () use (&$admitResult): ?AdmissionResult {
+        return $admitResult;
+    });
+    app()->instance(PanelAdmitter::class, $admitter);
+
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Unavailable scope rejected.
+    $scope = null;
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Valid tenant scope with null admission -> denied.
+    $scope = new ScopeRef('acme');
+    $admitResult = null;
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Scoped witness rejected.
+    $admitResult = new AdmissionResult($scope, scopedWitness: true);
+    expect(Endpoints::canAccess())->toBeFalse();
+
+    // Matching unscoped tenant admission -> allowed.
+    $admitResult = new AdmissionResult($scope);
+    expect(Endpoints::canAccess())->toBeTrue();
 });
