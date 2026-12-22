@@ -7,6 +7,7 @@ use Proxyma\Application\Admission\TransactionCoordinator;
 use Proxyma\Application\Recovery\Reconciler;
 use Proxyma\Domain\Admission\AdmissionRejected;
 use Proxyma\Domain\Execution\AttemptResult;
+use Proxyma\Domain\Execution\DispatchWindowExpired;
 use Proxyma\Domain\Execution\ProxyDestination;
 use Proxyma\Domain\Execution\RequestTimeoutPolicy;
 use Proxyma\Domain\Execution\SealedWire;
@@ -52,7 +53,10 @@ it('latestStart после authorization запрещает activation или ph
     $debt = $this->sendDebt();
     $cap = $beforeActivation ? null : $this->claims->activate($candidate);
     $now = $candidate->conservativeLatestStartNs($wire->request->timeouts->totalWithCleanupMarginNs()) + 1;
-    expect(fn () => $beforeActivation ? $this->claims->activate($candidate) : $this->transport->sendOnce($cap))->toThrow(LogicException::class, 'expired');
+    expect(fn () => $beforeActivation ? $this->claims->activate($candidate) : $this->transport->sendOnce($cap))->toThrow(DispatchWindowExpired::class);
+    if ($cap !== null) {
+        expect(fn () => $cap->consume())->toThrow(LogicException::class, 'already consumed');
+    }
     $this->socket->assertNoConnections();
     expect($this->table('attempts')->value('dispatch_outcome'))->toBe('not_dispatched')
         ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2)
@@ -71,6 +75,20 @@ it('latestStart после authorization запрещает activation или ph
         ->and($this->sendDebt())->toBe($debt)
         ->and((int) $this->table('quota_windows')->sum('spent'))->toBe(2);
 })->with([true, false]);
+
+it('разрешает первую отправку точно на latestStart', function (): void {
+    $now = hrtime(true);
+    $this->transactions = new TransactionCoordinator($this->transactions->scope, function () use (&$now): int {
+        return $now;
+    });
+    $this->app->instance(TransactionCoordinator::class, $this->transactions);
+    $this->app->forgetInstance(ClaimSend::class);
+    $this->claims = $this->app->make(ClaimSend::class);
+    $cap = $this->physicalCapability($this->physicalPrepared());
+    $now = $cap->latestStartMonotonicNs;
+    expect($this->transport->sendOnce($cap)->wasDelivered())->toBeTrue()
+        ->and($this->socket->events('origin'))->toHaveCount(1);
+});
 
 it('active SQL transaction запрещает physical preparation и consume без socket bytes', function (): void {
     $prepared = $this->physicalPrepared();

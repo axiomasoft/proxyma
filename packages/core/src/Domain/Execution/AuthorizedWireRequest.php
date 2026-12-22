@@ -70,7 +70,7 @@ final class AuthorizedWireRequest implements JsonSerializable
         $currentNs = $clock();
         if ($currentNs > $latestStartNs) {
             $onLate();
-            throw new LogicException('Authorized send window expired before capability activation.');
+            throw new DispatchWindowExpired('Authorized send window expired before capability activation.');
         }
 
         return new self($wire, $snapshot, $latestStartNs, $assertOutsideTransaction, $clock, $onLate, $prepared);
@@ -90,10 +90,8 @@ final class AuthorizedWireRequest implements JsonSerializable
         $currentNs = ($this->clock)();
         if ($currentNs > $this->latestStartMonotonicNs) {
             ($this->onLate)();
-            throw new LogicException('Authorized wire capability expired before physical send.');
+            throw new DispatchWindowExpired('Authorized wire capability expired before physical send.');
         }
-
-        $this->consumed = true;
     }
 
     public function isConsumed(): bool
