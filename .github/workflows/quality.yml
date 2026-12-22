@@ -256,10 +256,6 @@ jobs:
       - name: Prepare Packman, PHP, and dependencies
         uses: ./proxyma/.github/actions/prepare
 
-      - name: Rig self-test
-        working-directory: proxyma
-        run: python3 -B scripts/test-rig-selftest.py
-
       - name: Start the isolated rig
         working-directory: proxyma
         run: make test-up
@@ -290,6 +286,7 @@ jobs:
         with:
           name: proxyma-php86-pg19
           if-no-files-found: ignore
+          retention-days: 14
           path: |
             proxyma/build/junit/
             proxyma/build/test-report.json

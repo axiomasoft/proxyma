@@ -63,6 +63,10 @@ class ContractTest(unittest.TestCase):
         text = GOOD_WORKFLOW.replace('actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1', 'actions/checkout@v7')
         self.assertTrue(any('40-character SHA' in p for p in self.problems(text)))
 
+    def test_floating_major_tag_comment_is_rejected(self):
+        text = GOOD_WORKFLOW.replace(' # v7.0.1', ' # v7')
+        self.assertTrue(any('exact "# vX.Y.Z"' in p for p in self.problems(text)))
+
     def test_checkout_must_drop_credentials(self):
         text = GOOD_WORKFLOW.replace('          persist-credentials: false\n', '          fetch-depth: 0\n')
         self.assertTrue(any('persist-credentials' in p for p in self.problems(text)))

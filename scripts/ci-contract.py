@@ -64,8 +64,8 @@ def check_file(path: Path, problems: list[str], workflow: bool | None = None) ->
             if '@sha256:' not in target:
                 problems.append(f'{name}:{number}: docker action {target} must be pinned by digest')
             continue
-        if not PINNED.match(target) or '#' not in rest:
-            problems.append(f'{name}:{number}: {target} must be pinned to a 40-character SHA with a "# vX" comment')
+        if not PINNED.match(target) or re.search(r'#\s*v?\d+\.\d+\.\d+\b', rest) is None:
+            problems.append(f'{name}:{number}: {target} must be pinned to a 40-character SHA with an exact "# vX.Y.Z" (or "# X.Y.Z") comment')
     lines = text.splitlines()
     for number, line in enumerate(lines):
         if not re.search(r'uses:\s*actions/checkout@', line):
