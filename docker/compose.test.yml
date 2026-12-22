@@ -1,8 +1,9 @@
 name: proxyma_test
 services:
   db:
-    image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+    image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     environment:
+      PGDATA: /var/lib/postgresql/data
       POSTGRES_USER: proxyma_test
       POSTGRES_PASSWORD: proxyma-test-only
       POSTGRES_DB: proxyma_test

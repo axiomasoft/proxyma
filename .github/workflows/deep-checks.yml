@@ -87,7 +87,7 @@ jobs:
     timeout-minutes: 120
     services:
       postgres:
-        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
         env:
           POSTGRES_USER: proxyma_test
           POSTGRES_PASSWORD: proxyma-test-only
@@ -129,9 +129,9 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-  # composer.json allows PHP up to 8.6, CI qualifies on 8.4. This runs the whole non-docker
-  # suite on 8.5 with every notice displayed and fails on deprecations, so forward breakage
-  # (for example a deprecation notice inside a JSON-speaking worker) shows up before a host does.
+  # composer.json allows PHP 8.5 and 8.6; CI qualifies on 8.6. This runs the whole non-docker
+  # suite on 8.6 with every notice displayed and fails on deprecations, so deprecation notices
+  # inside a JSON-speaking worker show up before a host does.
   compat:
     name: Forward compatibility (PHP ${{ matrix.php }})
     if: inputs.check == 'all' || inputs.check == 'compat'
@@ -140,10 +140,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.5']
+        php: ['8.6']
     services:
       postgres:
-        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
         env:
           POSTGRES_USER: proxyma_test
           POSTGRES_PASSWORD: proxyma-test-only

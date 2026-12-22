@@ -136,14 +136,14 @@ jobs:
   # line coverage and per-path floors (tests/coverage-floors.json). The rig below stays the
   # qualification run with the private fixture network; this job is the fast, measured one.
   tests:
-    name: Tests and coverage (PHP 8.5, PostgreSQL 17)
+    name: Tests and coverage (PHP 8.6, PostgreSQL 19)
     needs: preflight
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Same image digest as docker/compose.test.yml (service images cannot read `env`).
     services:
       postgres:
-        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
         env:
           POSTGRES_USER: proxyma_test
           POSTGRES_PASSWORD: proxyma-test-only
@@ -200,7 +200,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:17@sha256:ff87138949ad9a46f32ff23bd6852b52ce024a13dffe9b4087be98292cdd3b4f
+        image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
         env:
           POSTGRES_USER: proxyma_test
           POSTGRES_PASSWORD: proxyma-test-only
@@ -288,7 +288,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proxyma-php85-pg17
+          name: proxyma-php86-pg19
           if-no-files-found: ignore
           path: |
             proxyma/build/junit/
