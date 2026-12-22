@@ -193,6 +193,13 @@ it('scheduler по умолчанию пуст и opt-in регистрируе�
     expect($this->table('operations')->count())->toBe(0);
 });
 
+it('applies a small prune cap to the default batch and rejects explicit overflow', function (): void {
+    $this->reconfigureProxyma(['maintenance.prune_max_limit' => 3]);
+    expect(operationsCall($this, 'proxyma:prune')[0])->toBe(0)
+        ->and(operationsCall($this, 'proxyma:prune', ['--limit' => 3])[0])->toBe(0)
+        ->and(operationsCall($this, 'proxyma:prune', ['--limit' => 4])[0])->toBe(2);
+});
+
 it('CLI batches отвергают 0/65 и reconcile resume не делает повторный release', function (): void {
     for ($i = 0; $i < 3; $i++) {
         $this->quotaPrepared();

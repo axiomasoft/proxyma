@@ -12,7 +12,6 @@ use Proxyma\Domain\Execution\ExecutionContext;
 use Proxyma\Domain\Execution\ResolvedUrl;
 use Proxyma\Domain\Execution\SafeUrl;
 use Proxyma\Infrastructure\Http\DnsResolver;
-use Symfony\Component\HttpFoundation\IpUtils;
 
 #[Api(since: '1.0')]
 final readonly class DestinationPolicy implements DestinationResolver
@@ -57,7 +56,7 @@ final readonly class DestinationPolicy implements DestinationResolver
                 throw new InvalidArgumentException('DNS returned an invalid address.');
             }
             $address = (string) inet_ntop((string) inet_pton($address));
-            if (! self::isPublic($address) && ! in_array($address, $this->privateTargets[$target->id->value][$host] ?? [], true)) {
+            if (! PublicAddress::allows($address) && ! in_array($address, $this->privateTargets[$target->id->value][$host] ?? [], true)) {
                 throw new InvalidArgumentException('Destination address denied.');
             }
             if (! in_array($address, $validated, true)) {
@@ -71,16 +70,5 @@ final readonly class DestinationPolicy implements DestinationResolver
     public function resolveRedirect(string $location, ExecutionContext $context, int $timeoutMs, Target $target): ResolvedUrl
     {
         return $this->resolve(new SafeUrl($location), $context, $timeoutMs, $target);
-    }
-
-    private static function isPublic(string $address): bool
-    {
-        return filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE) !== false
-            && ! IpUtils::checkIp($address, [
-                '0.0.0.0/8', '100.64.0.0/10', '192.0.0.0/24', '192.0.2.0/24', '192.88.99.0/24',
-                '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/4', '240.0.0.0/4',
-                '::/96', '::ffff:0:0/96', '::ffff:0:0:0/96', '64:ff9b::/96', '64:ff9b:1::/48', '100::/64', '100:0:0:1::/64',
-                '2001::/23', '2001:db8::/32', '2002::/16', '3ffe::/16', '3fff::/20', '5f00::/16', 'fc00::/7', 'fec0::/10', 'fe80::/10', 'ff00::/8',
-            ]);
     }
 }

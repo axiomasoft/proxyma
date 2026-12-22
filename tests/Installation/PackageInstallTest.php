@@ -95,7 +95,7 @@ SQL;
         }
         $cache();
         $boot = $inspect();
-        expect($boot['php'])->toStartWith('8.4.')->and($boot['boot_queries'])->toBe(0)
+        expect($boot['php'])->toStartWith('8.5.')->and($boot['boot_queries'])->toBe(0)
             ->and($boot['autoload_isolated'])->toBeTrue(json_encode($boot['autoload_escapes']))->and($boot['autoloaded_classes'])->toBeGreaterThan(100)
             ->and($boot['root_test_visible'])->toBeFalse()->and($boot['consumer_app_visible'])->toBeFalse()
             ->and($boot['core_provider'])->toBeTrue()->and($boot['filament'])->toBe($filament)

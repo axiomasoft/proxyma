@@ -11,7 +11,7 @@ final class PruneCommand extends OperationsCommand
 {
     protected const ACTION = 'prune';
 
-    protected $signature = 'proxyma:prune {--limit=32} {--retention=2592000}';
+    protected $signature = 'proxyma:prune {--limit=} {--retention=2592000}';
 
     protected $description = 'Prune one bounded page of safe preauthorization history';
 }

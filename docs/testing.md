@@ -1,6 +1,6 @@
 # Изолированный test rig
 
-Зависимости устанавливаются отдельно командой `php8.4 /usr/local/bin/composer install`.
+Зависимости устанавливаются отдельно командой `php8.5 /usr/local/bin/composer install`.
 `make test-up` собирает runtime и запускает проект Compose `proxyma_test`.
 Перед `make test-install` или `make test-all` выполните `make test-prepare` с Composer 2.11.2 PHAR в PATH.
 Эта команда загружает зависимости четырёх вариантов установки и двух тестовых приложений

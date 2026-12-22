@@ -44,7 +44,11 @@ php artisan proxyma:reconcile --limit=32
 php artisan proxyma:prune --limit=32 --retention=2592000
 ```
 
-Один вызов обрабатывает максимум 1..64 operation roots. Некорректные bounds
+Для `reconcile` допустимы значения от 1 до 64. Для `prune` верхнюю границу задаёт
+`proxyma.maintenance.prune_max_limit` (от 1 до 1000, по умолчанию 1000).
+Без `--limit` команда `prune` обрабатывает до 32 операций в пределах этой границы.
+Значение `proxyma.audit.record_reads=false` отключает аудит чтения каталога.
+Аудит изменений сохраняется. Некорректные bounds
 возвращают exit 2. Нет бесконечного drain-loop. Reconcile возвращает scanned,
 locked, changed, cursor и busy. Durable cursor/60-second lease переживает новый
 процесс; после crash lease истекает по времени БД. Root IDs читаются без блокировки,

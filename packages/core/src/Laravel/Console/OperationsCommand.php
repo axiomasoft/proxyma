@@ -56,7 +56,7 @@ abstract class OperationsCommand extends Command
             if (static::ACTION === 'prune') {
                 $maxLimit = $this->laravel->make(ProxymaOptions::class)->maintenance->pruneMaxLimit;
                 $result = ['removed' => $this->laravel->make(RetentionPruner::class)->prune($tenant,
-                    $this->integerOption('retention', 1, 2147483647), $this->integerOption('limit', 1, $maxLimit))];
+                    $this->integerOption('retention', 1, 2147483647), $this->input->hasParameterOption('--limit') ? $this->integerOption('limit', 1, $maxLimit) : null)];
             } elseif (static::ACTION === 'metrics') {
                 $result = $this->laravel->make(OperationsMetrics::class)->snapshot($tenant, $this->integerOption('limit', 1, 64));
             } elseif (static::ACTION === 'reset') {

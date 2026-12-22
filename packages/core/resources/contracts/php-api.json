@@ -8011,11 +8011,11 @@
                         },
                         {
                             "name": "limit",
-                            "type": "int",
+                            "type": "?int",
                             "by_reference": false,
                             "variadic": false,
                             "optional": true,
-                            "default": "32",
+                            "default": "null",
                             "flags": 0
                         }
                     ],
@@ -36103,7 +36103,7 @@
                     "readonly": false,
                     "visibility": "protected",
                     "static": false,
-                    "default": "'proxyma:prune {--limit=32} {--retention=2592000}'",
+                    "default": "'proxyma:prune {--limit=} {--retention=2592000}'",
                     "doc": [],
                     "hooks": []
                 }

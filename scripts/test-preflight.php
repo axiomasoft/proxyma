@@ -21,7 +21,6 @@ foreach ([null, 'http://fixture:8888'] as $proxy) {
     if (curl_exec($curl) !== 'proxyma-fixture-v1') {
         throw new RuntimeException('TLS or proxy fixture failed: '.curl_error($curl));
     }
-    curl_close($curl);
 }
 $socket = @stream_socket_client('tcp://1.1.1.1:443', $errno, $errstr, 2);
 if ($socket !== false) {

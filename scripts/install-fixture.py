@@ -25,7 +25,7 @@ def run(arguments, cwd=ROOT, offline=False):
 
 
 def php_command():
-    return [os.environ.get('PHP84_BIN') or shutil.which('php8.4') or 'php']
+    return [os.environ.get('PHP85_BIN') or shutil.which('php8.5') or 'php']
 
 
 def composer(*arguments, cwd=ROOT, offline=False):

@@ -47,7 +47,7 @@ quota и durable историю. Reconcile освобождает конечну
 unknown повторно. Late receipt завершает unknown без повторного расхода.
 
 В `proxyma:prune --retention=2592000 --limit=32` retention — **секунды** по DB clock
-(2592000 секунд = 30 дней), limit — operation roots, 1..64. Удаляются только
+(2592000 секунд = 30 дней), limit — operation roots, от 1 до `maintenance.prune_max_limit` (по умолчанию 1000). Удаляются только
 безопасные terminal preauthorization rows. Unknown, authorized history, финансовые
 связи, audit, health windows и необходимые quota links не обрезаются по возрасту.
 Это conservative retention, а не полный storage GC. Подробности —

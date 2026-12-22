@@ -35,8 +35,9 @@ final readonly class RetentionPruner
         }
     }
 
-    public function prune(TenantKey $tenant, int $retentionSeconds = 2592000, int $limit = 32): int
+    public function prune(TenantKey $tenant, int $retentionSeconds = 2592000, ?int $limit = null): int
     {
+        $limit ??= min(32, $this->maxLimit);
         if ($retentionSeconds < 1 || $limit < 1 || $limit > $this->maxLimit) {
             throw new InvalidArgumentException('Positive retention and page 1..'.$this->maxLimit.' are required.');
         }
