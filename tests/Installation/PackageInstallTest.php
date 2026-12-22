@@ -62,7 +62,7 @@ it('скопированная поставка загружается без mo
     }
     $postgresVersion = $db->query('SHOW server_version')->fetchColumn();
     if (! $native) {
-        expect($postgresVersion)->toStartWith('17.');
+        expect($postgresVersion)->toStartWith('19.');
     }
     $snapshot = function () use ($db, $schema): array {
         $sql = <<<'SQL'

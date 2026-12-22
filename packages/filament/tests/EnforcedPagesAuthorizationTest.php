@@ -201,7 +201,7 @@ it('enforces guardPanel entry Gate and TenantMode::Required admission on enforce
     // Global scope rejected under TenantMode::Required.
     $scope = new ScopeRef('global');
     $resolver = Mockery::mock(ContextResolverInterface::class);
-    $resolver->shouldReceive('current')->andReturnUsing(static function () use (&$scope): ?ContextScopeInterface {
+    $resolver->shouldReceive('current')->andReturnUsing(static function () use (&$scope): ContextScopeInterface {
         if ($scope === null) {
             throw new ScopeUnavailableException('unavailable');
         }
